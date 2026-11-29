@@ -45,7 +45,7 @@ from core.interfaces import (
     UnsupportedAudioError,
     Verdict,
 )
-from core.orchestrator import TurnOrchestrator
+from core.orchestrator import TurnOrchestrator, checker_error_result
 from emotion.signals import to_signal
 from api.audio_store import InMemoryAudioStore
 
@@ -173,7 +173,14 @@ class _RecordingChecker(SafetyChecker):
         self._sink = sink
 
     async def check(self, text: str, *, context: dict | None = None) -> SafetyResult:
-        result = await self.inner.check(text, context=context)
+        try:
+            result = await self.inner.check(text, context=context)
+        except Exception:
+            # 오케스트레이터가 이 예외를 오류 판정으로 바꿔 대화를 이어간다.
+            # 여기서도 같은 판정을 기록해야 완료 조건이 채워지고, 다른 체커의
+            # L4·BLOCK 판정이 stt·reply 노출 규칙에 그대로 반영된다.
+            self._sink.record(checker_error_result(self.name, "input"))
+            raise
         self._sink.record(result)
         return result
 
