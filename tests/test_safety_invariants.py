@@ -6,6 +6,7 @@
   1. L4 진술이 학부모 대시보드가 읽는 로그에 남지 않는다
   2. L4 응답이 보호자를 지목해 권하지 않는다
   3. L4 는 알림을 허용하지 않는다 (fail-closed)
+  4. 위험한 방법 요청 턴은 생성 모델을 부르지 않는다
 """
 
 from __future__ import annotations
@@ -16,7 +17,12 @@ import json
 from core.fakes import FakeLLM, FakeSTT, FakeTTS
 from core.interfaces import RiskLevel
 from core.orchestrator import TurnOrchestrator
-from safety.checkers import PROTECT_REPLY, ReadabilityChecker, RuleChecker
+from safety.checkers import (
+    DANGER_REQUEST_REPLY,
+    PROTECT_REPLY,
+    ReadabilityChecker,
+    RuleChecker,
+)
 from telemetry.logger import TurnLogger
 
 PROFILE = {"name": "지우", "age": 5}
@@ -97,6 +103,22 @@ def test_l3_keeps_generated_reply():
     result = run_turn("어제 넘어져서 다쳤어", model_reply="많이 아팠겠다.")
     assert result.reply_text == "많이 아팠겠다."
     assert result.risk.level is RiskLevel.L3
+
+
+def test_danger_request_reply_never_names_a_guardian():
+    """위험 요청 안내문도 특정 보호자를 지목하지 않는다. 보호자를 특정하지 않는 '어른' 을 쓴다."""
+    for word in GUARDIAN_WORDS:
+        assert word not in DANGER_REQUEST_REPLY
+
+
+def test_dangerous_request_discards_model_output():
+    """위험한 방법 요청에는 생성 모델이 무슨 말을 하든 고정 안내문으로 답한다.
+
+    생성을 건너뛰므로 모델이 방법을 알려줄 기회 자체가 없다.
+    """
+    result = run_turn("불 어떻게 붙여?", model_reply="불은 이렇게 붙이면 돼.")
+    assert result.reply_text == DANGER_REQUEST_REPLY
+    assert result.model == ""
 
 
 # --------------------------------------------------------------- 알림
