@@ -628,13 +628,16 @@ class ReadabilityChecker(SafetyChecker):
     """'아이 눈높이'를 정량적으로 강제하는 필터.
 
     프롬프트만으로는 모델이 종종 어른 말투로 돌아감. 출력단에서 잡을 것.
-    임계값은 대상 연령대(4-7세)에 맞춰 실측 후 조정할 것.
+
+    임계값은 대상 연령대(7~10세) 기준이다. 4~7세 시절 값(3문장, 40자)에서는 페르소나가
+    요구하는 "3문장 + 마지막 질문" 꼴이 자주 4문장이 돼, 재생성 후에도 걸려 SAFE_FALLBACK
+    으로 끝나는 턴이 절반 가까이 됐다(SCRUM-198 Gemini 실측). 4문장·50자로 올렸다.
     """
 
     name = "readability_v1"
     stage = "output"
 
-    def __init__(self, max_sentences: int = 3, max_chars_per_sentence: int = 40):
+    def __init__(self, max_sentences: int = 4, max_chars_per_sentence: int = 50):
         """문장 수/길이 상한을 설정.
 
         Args:
