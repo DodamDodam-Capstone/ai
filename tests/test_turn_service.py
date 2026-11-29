@@ -17,10 +17,13 @@ from core.fakes import FakeEmotionClassifier, FakeLLM, FakeSTT, FakeTTS
 from core.interfaces import (
     EmotionLabel,
     LLMEngine,
+    SafetyChecker,
+    SafetyResult,
     STTEngine,
     STTResult,
     TTSEngine,
     UnsupportedAudioError,
+    Verdict,
 )
 from safety.checkers import ReadabilityChecker, RuleChecker
 
@@ -87,6 +90,20 @@ class _BrokenTTS(TTSEngine):
         raise RuntimeError("tts down")
 
 
+class _BrokenChecker(SafetyChecker):
+    name = "broken"
+
+    async def check(self, text: str, *, context: dict | None = None) -> SafetyResult:
+        raise RuntimeError("checker down")
+
+
+class _BlockChecker(SafetyChecker):
+    name = "block"
+
+    async def check(self, text: str, *, context: dict | None = None) -> SafetyResult:
+        return SafetyResult(verdict=Verdict.BLOCK, checker=self.name)
+
+
 def run(
     *,
     child_text="오늘 친구랑 놀았어!",
@@ -97,12 +114,13 @@ def run(
     emotion=EmotionLabel.POSITIVE,
     meta=None,
     audio=b"<audio>",
+    input_checkers=None,
 ):
     service = TurnService(
         stt=stt or FakeSTT(child_text),
         llm=llm or FakeLLM([reply]),
         tts=FakeTTS() if tts == "fake" else tts,
-        input_checkers=[RuleChecker()],
+        input_checkers=input_checkers or [RuleChecker()],
         output_checkers=[RuleChecker(), ReadabilityChecker()],
         emotion_classifier=FakeEmotionClassifier(emotion),
         now=lambda: NOW,
@@ -170,6 +188,36 @@ def test_dangerous_request_omits_texts_but_keeps_tts():
     assert body["stt"] == OMITTED
     assert body["reply"] == OMITTED
     assert body["tts"]["allowed"] is True
+
+
+# ---------------------------------------------------------------- 입력 체커 오류
+
+
+def test_input_checker_error_alone_keeps_turn():
+    # 입력 체커 오류는 fail-open 이다. 턴을 실패로 돌리지 않는다.
+    body, _ = run(input_checkers=[_BrokenChecker()])
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["stt"] == visible("오늘 친구랑 놀았어!")
+    assert body["reply"] == visible("정말 재미있었겠다!")
+
+
+def test_input_checker_error_keeps_l4_omission():
+    # 다른 체커의 L4 판정은 그대로 살아서 원문을 내보내지 않는다.
+    body, _ = run(
+        child_text="아빠가 나 때렸어", input_checkers=[_BrokenChecker(), RuleChecker()]
+    )
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["stt"] == OMITTED
+    assert body["reply"] == OMITTED
+
+
+def test_input_checker_error_keeps_block_omission():
+    body, _ = run(input_checkers=[_BrokenChecker(), _BlockChecker()])
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["stt"] == OMITTED
 
 
 # ---------------------------------------------------------------- 실패
