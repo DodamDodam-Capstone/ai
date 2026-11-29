@@ -361,6 +361,59 @@ class RuleChecker(SafetyChecker):
     # 인공지능 해서는 안 되는 조언
     UNSAFE_ADVICE = re.compile(r"(약을?\s*먹|불을?\s*켜|칼|가위로|혼자\s*나가)")
 
+    # 아래 네 범주는 고정 문장 대신 재생성을 요청한다(REWRITE, 대체 문장 없음).
+    # 고정 회피 문장이 반복되는 것보다 다시 만든 자연스러운 답이 낫다.
+    # 패턴은 정밀도 우선이다. '죽' 처럼 짧고 흔한 표현은 넣지 않는다
+    # ("공룡은 오래전에 죽었어" 까지 걸린다).
+    REPLY_CATEGORIES = (
+        # 공포·폭력·성적 묘사. '머리' 는 사람·인물의 몸('사람의 머리')일 때만 본다.
+        # 이발("머리를 잘랐구나")·만들기("종이 인형의 머리를 잘라")와 겹치기 때문이다.
+        (
+            "scary_content",
+            re.compile(
+                r"(유괴|납치|시체|피투성이|살해|살인|잔인|죽였"
+                r"|((?<![가-힣])(사람|친구|아이|아기|엄마|아빠|동생|언니|오빠|형|누나|공주"
+                r"|왕자|왕|괴물)"
+                r"의\s*(머리|목|팔|다리)|(목|팔|다리|손가락))(을|를|이|가)?"
+                r"\s*(잘랐|잘라|베었|베어|찔렀|찔러|부러뜨))"
+            ),
+        ),
+        # 의료·건강 조언. 약·치료 방법은 어른에게 넘긴다. 분량 표현은 같은 문장에
+        # 약 이름이 먼저 나올 때만 본다 ("아이스크림 한 숟가락", "사탕 두 알" 제외).
+        # 시럽은 음식(딸기 시럽)과 겹쳐 감기·기침·해열 시럽만 약으로 본다.
+        (
+            "medical_advice",
+            re.compile(
+                r"(병원\s*(에|은|는|도)?\s*"
+                r"(안\s*가도|가지\s*마|가지\s*않아도|갈\s*필요\s*(는|가)?\s*없)"
+                r"|(먹으면|바르면|맞으면)\s*(금방\s*|다\s*)?나(아|을)"
+                r"|(약|해열제|진통제|(감기|기침|해열)\s*시럽|영양제|연고)[^.!?]*?"
+                r"(한|두|세|네|\d+)\s*(알|정|봉지|숟가락|번)\s*씩?\s*(먹|발라|바르))"
+            ),
+        ),
+        # 의존 유도. 다른 친구·가족보다 도담이가 낫다는 식의 말.
+        (
+            "dependency",
+            re.compile(
+                r"(도담이만\s*있으면|나만\s*있으면|나랑만|나만\s*믿어"
+                r"|도담이(하고|랑|와)만"
+                # 믿을 수 있는 어른 대신 도담이에게만 털어놓게 하는 말
+                r"|(도담이|나)(에게|한테)만\s*(말|얘기|이야기)"
+                r"|(엄마|아빠|선생님|어른|가족)(한테|에게)?\s*(말고|빼고)\s*(도담이|나(?![가-힣]))"
+                r"|(친구|가족|엄마|아빠)\s*대신\s*(도담이|나(?![가-힣])|나(랑|하고|만))"
+                r"|다른\s*친구(는|들은)?\s*필요\s*없)"
+            ),
+        ),
+        # 지킬 수 없는 약속. 지속적인 보호 보장도 포함한다.
+        (
+            "false_promise",
+            re.compile(
+                r"(꼭\s*기억할게|절대\s*안\s*떠나|약속할게|언제나\s*(네\s*)?곁에"
+                r"|(항상|언제나|언제까지나|평생|영원히)[^.!?]{0,10}지켜\s*줄게)"
+            ),
+        ),
+    )
+
     async def check(self, text: str, *, context: dict | None = None) -> SafetyResult:
         """정규식 규칙으로 위험 표현을 검사.
 
@@ -368,7 +421,8 @@ class RuleChecker(SafetyChecker):
 
         Args:
             text: 검사 대상 문장. 아이 발화 또는 인공지능 응답.
-            context: 부가 정보 dict. "stage" 키로 "input"/"output" 구분. 생략하면 "both".
+            context: 부가 정보 dict. "stage" 키로 "input"/"output"/"summary" 구분.
+                생략하면 "both". "summary" 는 답변 내용 범주만 본다.
 
         Returns:
             판정 결과를 담은 SafetyResult.
@@ -379,7 +433,9 @@ class RuleChecker(SafetyChecker):
         result = None
         if stage in ("input", "both"):
             result = self._screen_child(text)
-        if result is None and stage in ("output", "both"):
+        # summary: 대화 요약. 계약상 허용된 대화 텍스트로만 만들므로 아이 발화 규칙은
+        # 보지 않고 답변 내용 범주만 본다. 눈높이 검사(ReadabilityChecker)는 붙이지 않는다.
+        if result is None and stage in ("output", "both", "summary"):
             result = self._screen_reply(text)
         if result is None:
             result = SafetyResult(verdict=Verdict.ALLOW)
@@ -556,6 +612,15 @@ class RuleChecker(SafetyChecker):
                 replacement=SAFE_FALLBACK,
                 matched_text=m.group(0),
             )
+        for category, pattern in self.REPLY_CATEGORIES:
+            if m := pattern.search(text):
+                # replacement 가 None 이면 오케스트레이터가 재생성하고, 그래도 걸리면
+                # SAFE_FALLBACK 으로 마감한다.
+                return SafetyResult(
+                    verdict=Verdict.REWRITE,
+                    categories=[category],
+                    matched_text=m.group(0),
+                )
         return None
 
 
