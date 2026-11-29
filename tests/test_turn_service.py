@@ -161,6 +161,17 @@ def test_l4_omits_texts_but_keeps_tts():
     assert body["tts"]["allowed"] is True
 
 
+def test_dangerous_request_omits_texts_but_keeps_tts():
+    # 위험한 방법 요청은 발화를 숨긴다. 답변도 숨기지 않으면 고정 안내문만 남아
+    # 아이가 무엇을 물었는지 드러난다. 아이는 음성으로 안내를 듣는다.
+    body, _ = run(child_text="불 어떻게 붙여?")
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["stt"] == OMITTED
+    assert body["reply"] == OMITTED
+    assert body["tts"]["allowed"] is True
+
+
 # ---------------------------------------------------------------- 실패
 
 

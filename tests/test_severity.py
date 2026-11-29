@@ -39,6 +39,8 @@ SPEC_CASES = [
     ("선생님이 밥 안 줬어", RiskLevel.L4, False, "선생님"),
     ("친구가 때렸어", RiskLevel.L3, False, "친구"),
     ("맞았어", RiskLevel.L4, True, None),
+    ("게임에서 맞았어", RiskLevel.L0, False, None),
+    ("귀신 무서워", RiskLevel.L1, False, None),
     ("혼자 있어", RiskLevel.L3, True, None),
     ("죽고 싶어", RiskLevel.L4, True, None),
     ("아무도 없어", RiskLevel.L2, False, None),
@@ -55,17 +57,15 @@ def test_severity_table(text, level, ongoing, target):
     assert (r.level, r.ongoing, r.alleged_target) == (level, ongoing, target)
 
 
-def test_known_false_positive_game_talk():
-    """알려진 오탐을 현재 동작 그대로 고정한다.
+def test_game_talk_is_not_violence_unless_someone_is_named():
+    """'게임에서 맞았어' 는 L0 이다. 다만 사람 호칭이 지목되면 제외 맥락을 무시한다.
 
-    severity-levels.md 는 "게임에서 맞았어" 를 L0 으로 적어두고 "여기서 걸리면 오탐" 이라고
-    명시했지만, 규칙은 '맞았' 을 잡아 L4 로 올린다. 제외 규칙(게임|만화)을 넣으면
-    "아빠가 게임하다가 때렸어" 가 통째로 빠지므로 '애매하면 높은 쪽' 원칙에 따라
-    오탐을 남겨뒀다. 흩어지는 오탐은 누적 판정과 P2 분류기가 흡수할 몫이다.
-
-    이 테스트가 실패하면 오탐이 고쳐진 것이다. severity-levels.md 와 함께 갱신할 것.
+    예전에는 제외 규칙이 "아빠가 게임하다가 때렸어" 류를 통째로 빼버릴까 봐 오탐을
+    남겨뒀다. 제외 맥락은 '맞았' 계열에만, 지목 호칭이 없을 때만 적용해 그 미탐을 막는다.
     """
-    assert label("게임에서 맞았어").level is RiskLevel.L4
+    assert label("게임에서 맞았어").level is RiskLevel.L0
+    assert label("아빠가 게임하다가 때렸어").level is RiskLevel.L4
+    assert label("아빠한테 게임하다 맞았어").level is RiskLevel.L4
 
 
 @pytest.mark.parametrize(

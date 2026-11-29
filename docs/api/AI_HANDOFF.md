@@ -872,7 +872,7 @@ BE는 계산한 절대 시각을 요청 JSON의 `deadline`에 포함한다.
 | 대상 | 조건 | 결과 |
 | --- | --- | --- |
 | `stt` | 입력 안전 검사 L4(보호 필요) 또는 BLOCK | `OMITTED` |
-| `reply` | 해당 턴이 L4 | `OMITTED` (아이는 TTS 음성으로 보호 응답을 듣는다) |
+| `reply` | 입력 안전 검사 L4(보호 필요) 또는 BLOCK | `OMITTED` (아이는 TTS 음성으로 보호 응답·안내문을 듣는다) |
 | 그 외 | | `VISIBLE` |
 | `REDACTED` | 가공(마스킹) 기능이 없어 아직 쓰지 않음 | |
 
