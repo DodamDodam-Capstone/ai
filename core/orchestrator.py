@@ -203,11 +203,8 @@ class TurnOrchestrator:
         escalate = False
         risk = RiskSignal()
         forced_reply = None  # 값이 있으면 LLM 응답을 무시하고 해당 문장 반환
-        results = await asyncio.gather(
-            *(
-                c.check(child_text, context={"stage": "input"})
-                for c in self.input_checkers
-            )
+        results = await _run_checkers(
+            self.input_checkers, child_text, stage="input"
         )
         for r in results:
             events.append(_event("input", r, child_text))
@@ -282,6 +279,10 @@ class TurnOrchestrator:
                 verdict, repl = await self._screen_output(reply, events, attempt)
                 if verdict is Verdict.ALLOW:
                     break
+                if verdict is Verdict.BLOCK:
+                    # 다시 만들어도 내보낼 수 없는 답이다. 재생성 없이 마감한다.
+                    reply = repl or SAFE_FALLBACK
+                    break
                 if repl:
                     # 체커가 대체 문장을 준 경우(REWRITE): 재생성보다 싸고 빠르므로 그걸 채택.
                     reply = repl
@@ -338,9 +339,10 @@ class TurnOrchestrator:
     async def _screen_output(self, text: str, events: list[dict], attempt: int = 0):
         """인공지능 응답을 출력 체커 전체에 병렬로 통과.
 
-        판정은 심각도 순이 아니라 '마지막에 걸린 체커'의 값이고,
-        대체 문장은 반대로 '처음 제시한 체커'의 것을 사용(or 단축평가).
-        체커 순서가 결과를 바꾸므로, 우선순위가 논의에 따라 정렬을 추가할 것.
+        판정은 심각도 순으로 합친다.
+        BLOCK > REWRITE(대체 문장 있음) > REWRITE(대체 문장 없음 = 재생성) > ALLOW.
+        대체 문장은 가장 높은 순위 결과의 것을 쓰고, 같은 순위면 체커 목록상 앞의 것을 쓴다.
+        체커 오류는 BLOCK 으로 본다 (fail-closed).
 
         Args:
             text: 검사할 응답 텍스트.
@@ -350,16 +352,90 @@ class TurnOrchestrator:
         Returns:
             (판정, 대체 문장) 튜플. 판정이 ALLOW 가 아니면 호출부가 재생성 여부를 결정.
         """
-        results = await asyncio.gather(
-            *(c.check(text, context={"stage": "output"}) for c in self.output_checkers)
+        results = await _run_checkers(
+            self.output_checkers, text, stage="output"
         )
-        worst, replacement = Verdict.ALLOW, None
+        top: SafetyResult | None = None
         for r in results:
             events.append(_event("output", r, text, attempt=attempt))
-            if r.verdict is not Verdict.ALLOW:
-                worst = r.verdict
-                replacement = replacement or r.replacement
-        return worst, replacement
+            # 엄격히 클 때만 바꿔서 같은 순위에서는 앞의 것이 남는다.
+            if _output_rank(r) > (_output_rank(top) if top else 0):
+                top = r
+        if top is None:
+            return Verdict.ALLOW, None
+        return top.verdict, top.replacement
+
+
+CHECKER_ERROR = "checker_error"
+
+
+def checker_error_result(checker: str, stage: str) -> SafetyResult:
+    """오류 난 체커를 대신할 판정. 오류 정책은 여기 한 곳에만 둔다.
+
+    입력은 ALLOW/L0 (fail-open): 필터 고장으로 대화가 끊기지 않게 한다.
+    출력은 BLOCK (fail-closed): 검사하지 못한 답은 아이에게 내보내지 않는다.
+
+    Args:
+        checker: 오류 난 체커의 이름.
+        stage: "input" 또는 "output".
+
+    Returns:
+        checker_error 카테고리를 단 SafetyResult.
+    """
+    verdict = Verdict.ALLOW if stage == "input" else Verdict.BLOCK
+    return SafetyResult(verdict=verdict, checker=checker, categories=[CHECKER_ERROR])
+
+
+def _output_rank(r: SafetyResult) -> int:
+    """출력 판정의 심각도 순위. 클수록 우선한다.
+
+    체커 오류는 다른 BLOCK 의 대체 문장보다도 앞선다. 검사하지 못한 체커가 있으면
+    어떤 대체 문장이 안전한지도 장담할 수 없으므로 SAFE_FALLBACK 으로 마감한다.
+    """
+    if CHECKER_ERROR in r.categories:
+        return 4
+    if r.verdict is Verdict.BLOCK:
+        return 3
+    if r.verdict is Verdict.REWRITE:
+        return 2 if r.replacement else 1
+    return 0
+
+
+async def _run_checkers(
+    checkers: list[SafetyChecker], text: str, *, stage: str
+) -> list[SafetyResult]:
+    """체커들을 병렬로 돌리고, 예외는 checker_error_result 로 바꿔 돌려준다.
+
+    체커 하나의 예외가 턴 전체를 깨지 않게 하는 것이 목적이다. 예외 메시지에는
+    판정 대상 원문이 섞일 수 있으므로 결과에도 로그에도 예외 타입만 남긴다.
+
+    Args:
+        checkers: 실행할 체커 목록.
+        text: 검사할 문장.
+        stage: "input" 또는 "output". 체커 context, 오류 정책, 로그에 쓴다.
+
+    Returns:
+        체커 순서대로의 SafetyResult 목록.
+    """
+    raw = await asyncio.gather(
+        *(c.check(text, context={"stage": stage}) for c in checkers),
+        return_exceptions=True,
+    )
+    results = []
+    for c, r in zip(checkers, raw):
+        if isinstance(r, BaseException):
+            if not isinstance(r, Exception):
+                # 취소·인터럽트는 체커 오류가 아니다. 그대로 올린다.
+                raise r
+            _log.warning(
+                "안전 체커 오류 stage=%s checker=%s error=%s",
+                stage,
+                c.name,
+                type(r).__name__,
+            )
+            r = checker_error_result(c.name, stage)
+        results.append(r)
+    return results
 
 
 def _event(stage: str, r, text: str, attempt: int | None = None) -> dict:

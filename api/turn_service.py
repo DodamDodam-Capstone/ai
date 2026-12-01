@@ -45,7 +45,7 @@ from core.interfaces import (
     UnsupportedAudioError,
     Verdict,
 )
-from core.orchestrator import TurnOrchestrator
+from core.orchestrator import TurnOrchestrator, checker_error_result
 from emotion.signals import to_signal
 from api.audio_store import InMemoryAudioStore
 
@@ -173,7 +173,14 @@ class _RecordingChecker(SafetyChecker):
         self._sink = sink
 
     async def check(self, text: str, *, context: dict | None = None) -> SafetyResult:
-        result = await self.inner.check(text, context=context)
+        try:
+            result = await self.inner.check(text, context=context)
+        except Exception:
+            # 오케스트레이터가 이 예외를 오류 판정으로 바꿔 대화를 이어간다.
+            # 여기서도 같은 판정을 기록해야 완료 조건이 채워지고, 다른 체커의
+            # L4·BLOCK 판정이 stt·reply 노출 규칙에 그대로 반영된다.
+            self._sink.record(checker_error_result(self.name, "input"))
+            raise
         self._sink.record(result)
         return result
 
@@ -311,7 +318,7 @@ class TurnService:
 
         level = _input_level(progress.input_results)
         stt_block = _stt_block(result.child_text, progress.input_results)
-        reply_block = _reply_block(result.reply_text, level)
+        reply_block = _reply_block(result.reply_text, progress.input_results)
         expression = await self._expression(result.child_text, level)
 
         # 5. TTS. 실패하면 stt·reply 를 실은 FAILED 로 보낸다.
@@ -415,27 +422,28 @@ def _omitted() -> dict:
     }
 
 
+def _hidden_turn(input_results: list[SafetyResult]) -> bool:
+    """입력이 L4(보호 필요)이거나 BLOCK 이면 그 턴의 원문을 내보내지 않는다."""
+    level = _input_level(input_results)
+    blocked = any(r.verdict is Verdict.BLOCK for r in input_results)
+    return level >= RiskLevel.L4 or blocked
+
+
 def _stt_block(text: str, input_results: list[SafetyResult]) -> dict:
     """아이 발화. L4(보호 필요)와 입력 BLOCK 은 원문을 내보내지 않는다.
 
     telemetry/logger.py 와 같은 규칙: L4 원문은 보호자 기록에 남기지 않는다.
     """
-    level = _input_level(input_results)
-    blocked = any(r.verdict is Verdict.BLOCK for r in input_results)
-    if level >= RiskLevel.L4 or blocked:
-        return _omitted()
-    return _visible(text)
+    return _omitted() if _hidden_turn(input_results) else _visible(text)
 
 
-def _reply_block(text: str, level: RiskLevel) -> dict:
-    """도담이 응답. L4 턴은 응답 문장도 저장하지 않는다.
+def _reply_block(text: str, input_results: list[SafetyResult]) -> dict:
+    """도담이 응답. 발화를 숨긴 턴(L4·입력 BLOCK)은 응답 문장도 저장하지 않는다.
 
-    L4 보호 응답이 보호자 기록에 남으면 아이가 무엇을 털어놨는지 드러난다
-    (telemetry/logger.py 와 같은 규칙). 아이는 TTS 음성으로 듣는다.
+    L4 보호 응답이나 위험 요청 안내문만 보호자 기록에 남아도 아이가 무엇을
+    털어놨는지·물었는지 드러난다. 아이는 TTS 음성으로 듣는다.
     """
-    if level >= RiskLevel.L4:
-        return _omitted()
-    return _visible(text)
+    return _omitted() if _hidden_turn(input_results) else _visible(text)
 
 
 def failed_response(source: dict, error: StageError) -> dict:
