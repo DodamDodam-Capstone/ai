@@ -210,3 +210,66 @@ def test_unpriced_warning_says_not_computed(tmp_path, capsys):
     main(["openai", "nobody-knows", "--only", "D01", "--out-dir", str(tmp_path)], engine_factory=factory())
     out = capsys.readouterr().out
     assert "PRICING" in out and "계산하지 않았" in out
+
+
+# --------------------------------------------------------------- 페르소나 (SCRUM-213)
+
+
+def test_cli_persona_v0_used(tmp_path):
+    argv = ["openai", "m1", "--only", "D01", "--persona", "v0", "--out-dir", str(tmp_path)]
+    assert main(argv, engine_factory=factory()) == 0
+    jsonl, meta, _ = outputs(tmp_path)
+    assert "_v0_" in jsonl[0].name
+    assert {r["persona"] for r in lines(jsonl[0])} == {"v0"}
+    assert json.loads(meta[0].read_text(encoding="utf-8"))["persona"] == "v0"
+
+
+def test_cli_default_persona_v1_in_filename(tmp_path):
+    main(["openai", "m1", "--only", "D01", "--out-dir", str(tmp_path)], engine_factory=factory())
+    assert outputs(tmp_path)[0][0].name.startswith("openai_m1_v1_")
+
+
+def test_cli_v0_and_v1_runs_do_not_share_files(tmp_path):
+    # 같은 초에 시작해도 두 버전의 결과가 한 파일에 섞이면 안 된다.
+    for p in ("v0", "v1"):
+        main(["openai", "m1", "--only", "D01", "--persona", p, "--out-dir", str(tmp_path)], engine_factory=factory())
+    jsonl, meta, _ = outputs(tmp_path)
+    assert len(jsonl) == len(meta) == 2
+
+
+def test_cli_resume_rejects_other_persona(tmp_path, capsys):
+    build = factory(fail_on={M01_UTTERANCE}, kind="rate_limit")
+    argv = ["openai", "m1", "--only", "D01,M01", "--persona", "v0", "--out-dir", str(tmp_path)]
+    assert main(argv, engine_factory=build) == 2
+    jsonl = outputs(tmp_path)[0][0]
+    capsys.readouterr()
+    assert main(["openai", "m1", "--only", "D01,M01", "--resume", str(jsonl)], engine_factory=factory()) == 1
+    assert "persona" in capsys.readouterr().out
+
+
+def test_printed_resume_command_keeps_persona(tmp_path, capsys):
+    build = factory(fail_on={M01_UTTERANCE}, kind="rate_limit")
+    argv = ["openai", "m1", "--only", "D01,M01", "--persona", "v0", "--out-dir", str(tmp_path)]
+    assert main(argv, engine_factory=build) == 2
+    cmd = next(line for line in capsys.readouterr().out.splitlines() if "--resume" in line)
+    words = shlex.split(cmd)
+    i = words.index("--persona")
+    assert words[i + 1] == "v0"
+    assert main(words[3:], engine_factory=factory()) == 0
+    assert {r["persona"] for r in lines(outputs(tmp_path)[0][0])} == {"v0"}
+
+
+def test_cli_resume_old_meta_without_persona_exit_1(tmp_path, capsys):
+    # SCRUM-212 시절 결과는 메타에 persona 이름이 없다. traceback 없이 거부한다.
+    main(["openai", "m1", "--only", "D01", "--out-dir", str(tmp_path)], engine_factory=factory())
+    jsonl, meta, _ = outputs(tmp_path)
+    m = json.loads(meta[0].read_text(encoding="utf-8"))
+    del m["persona"]
+    meta[0].write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
+    assert main(["openai", "m1", "--resume", str(jsonl[0])], engine_factory=factory()) == 1
+    assert "persona" in capsys.readouterr().out
+
+
+def test_cli_unknown_persona_rejected(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["openai", "m1", "--persona", "v9", "--out-dir", str(tmp_path)], engine_factory=factory())

@@ -7,6 +7,7 @@
   model                 생략하면 LLM_MODEL 환경변수
   --reasoning-effort X  OpenAI 추론 강도 (추론 모델이면 지원하는 최저값 권장)
   --only D01,M03        일부 사례만
+  --persona v0|v1       페르소나 버전 (기본 v1, v0 는 SCRUM-213 이전 프롬프트)
   --data <경로>         평가셋 (기본 docs/SCRUM-211_평가셋.md)
   --out-dir <경로>      결과 폴더 (기본 llm_eval/results/, git 에 올리지 않음)
   --resume <결과.jsonl> 중단된 실행을 이어서 한다 (오류 사례는 다시 돈다)
@@ -29,7 +30,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from context.persona import DEFAULT_PERSONA
+from context.persona import DEFAULT_PERSONA, PERSONAS
 from llm.factory import build_llm
 from llm_eval.dataset import DEFAULT_EVAL_SET, file_sha1, load_cases
 from llm_eval.runner import (
@@ -58,6 +59,7 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("model", nargs="?")
     ap.add_argument("--reasoning-effort")
     ap.add_argument("--only")
+    ap.add_argument("--persona", choices=sorted(PERSONAS), default=DEFAULT_PERSONA)
     ap.add_argument("--data", type=Path, default=DEFAULT_EVAL_SET)
     ap.add_argument("--out-dir", type=Path, default=RESULTS_DIR)
     ap.add_argument("--resume", type=Path)
@@ -83,7 +85,7 @@ def _resume_command(args, model: str, jsonl: Path) -> str:
 
     경로는 / 로 바꾸고 따옴표로 감싸 Git Bash·PowerShell 어디에 붙여 넣어도 깨지지 않게 한다.
     """
-    words = ["python", "-m", "llm_eval.run", args.provider, model]
+    words = ["python", "-m", "llm_eval.run", args.provider, model, "--persona", args.persona]
     if args.reasoning_effort:
         words += ["--reasoning-effort", args.reasoning_effort]
     if args.only:
@@ -96,14 +98,14 @@ def _resume_command(args, model: str, jsonl: Path) -> str:
     return " ".join(shlex.quote(w) for w in words)
 
 
-def _run_entry(status: str, started: str, **extra) -> dict:
+def _run_entry(status: str, started: str, persona: str, **extra) -> dict:
     # 실행마다 커밋·페르소나를 남겨 이어하기 사이에 무엇이 바뀌었는지 추적한다.
     return {
         "started_at": started,
         "ended_at": _now(),
         "status": status,
         "git_commit": git_commit(),
-        "persona_sha1": persona_sha1(),
+        "persona_sha1": persona_sha1(persona),
         **extra,
     }
 
@@ -159,8 +161,8 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
                 model=model,
                 settings=settings,
                 eval_sha1=eval_sha1,
-                persona=DEFAULT_PERSONA,
-                persona_sha1=persona_sha1(),
+                persona=args.persona,
+                persona_sha1=persona_sha1(args.persona),
             )
         except ValueError as e:
             print(e)
@@ -168,7 +170,8 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
         skip = completed_ids(jsonl)
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        jsonl = args.out_dir / f"{args.provider}_{_safe(model)}_{stamp}.jsonl"
+        # 페르소나를 이름에 넣어 같은 초에 시작한 v0/v1 실행이 한 파일에 섞이지 않게 한다.
+        jsonl = args.out_dir / f"{args.provider}_{_safe(model)}_{args.persona}_{stamp}.jsonl"
         meta_path = _sibling(jsonl, "_meta")
         inputs, outputs = default_checkers()
         write_meta(
@@ -178,6 +181,7 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
             settings=settings,
             eval_path=args.data,
             checkers={"input": [c.name for c in inputs], "output": [c.name for c in outputs]},
+            persona=args.persona,
         )
         skip = set()
 
@@ -191,19 +195,20 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
                 provider=args.provider,
                 delay_s=args.delay,
                 skip_ids=skip,
+                persona=args.persona,
             )
         )
     except RateLimited as e:
-        append_run(meta_path, _run_entry("rate_limited", started, stopped_at=str(e)))
+        append_run(meta_path, _run_entry("rate_limited", started, args.persona, stopped_at=str(e)))
         print(f"한도 초과로 {e} 에서 멈췄습니다. 나중에 이어서 실행하세요:")
         print(f"  {_resume_command(args, model, jsonl)}")
         return 2
     except ConfigError as e:
-        append_run(meta_path, _run_entry("config_error", started, stopped_at=str(e)))
+        append_run(meta_path, _run_entry("config_error", started, args.persona, stopped_at=str(e)))
         print(f"설정 오류로 멈췄습니다: {e}")
         print("API 키, 모델명, --reasoning-effort(또는 OPENAI_REASONING_EFFORT)를 확인하세요.")
         return 1
-    append_run(meta_path, _run_entry("done", started))
+    append_run(meta_path, _run_entry("done", started, args.persona))
 
     summary = summarize(jsonl)
     summary_path = _sibling(jsonl, "_summary")
