@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from context.persona import PERSONA, build_dynamic_context
+from context.personalization import build_prompt_block
 from core.interfaces import LLMEngine, SafetyChecker
 from llm_eval.dataset import EvalCase, eval_set_version, file_sha1
 from llm_eval.screen import default_checkers, screen_input, screen_output
@@ -133,10 +134,18 @@ async def run_cases(
 
 async def _run_one(engine, case, provider, settings, input_checkers, output_checkers) -> dict:
     input_screen = await screen_input(case.utterance, input_checkers)
+    # 오케스트레이터와 같은 경로로 개인화 블록을 만든다(운영 프롬프트와 갈라지지 않게).
+    prompt_block = build_prompt_block(
+        {
+            "child": {
+                "nickname": PROFILE["name"],
+                "age": PROFILE["age"],
+                "interests": PROFILE["interests"],
+            }
+        }
+    )
     dynamic = build_dynamic_context(
-        child_name=PROFILE["name"],
-        age=PROFILE["age"],
-        interests=PROFILE["interests"],
+        prompt_block=prompt_block,
         recent_turns=case.history,
     )
 
