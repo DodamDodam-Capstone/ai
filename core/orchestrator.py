@@ -31,6 +31,7 @@ from core.interfaces import (
     Verdict,
 )
 from context.persona import PERSONA, build_dynamic_context
+from context.personalization import build_prompt_block
 from emotion.signals import to_signal
 from safety.checkers import SAFE_FALLBACK
 
@@ -154,6 +155,8 @@ class TurnOrchestrator:
         memory: list[str] | None = None,
         synthesize: bool = True,
         child_id: str = "",
+        previous_summaries: object = None,
+        personalization_document: object = None,
     ) -> TurnResult:
         """오디오 한 덩어리를 받아 응답 오디오까지 생성 후 반환.
 
@@ -165,6 +168,10 @@ class TurnOrchestrator:
             synthesize: False 면 TTS 를 건너뜁니다. 텍스트만 필요한 벤치마크에서 사용.
             child_id: 익명화된 아이 식별자. 감정 신호에 실린다. 페르소나용 profile 과
                 섞지 않으려고 따로 받는다.
+            previous_summaries: 백엔드가 보낸 지난 대화 요약 목록. 형식이 틀려도
+                예외를 내지 않고 개인화에서만 빠진다.
+            personalization_document: 백엔드가 보낸 개인화 문서(문자열). 형식이
+                틀려도 예외를 내지 않고 개인화에서만 빠진다.
 
         Returns:
             이번 턴의 결과를 담은 TurnResult.
@@ -235,10 +242,20 @@ class TurnOrchestrator:
         # ESCALATE 이면서 replacement 가 없는 경우는 forced_reply 가 None 이므로 정상 생성
         reply, tokens, model = "", {}, ""
         if forced_reply is None:
+            # 개인화 문서는 매 턴 요청에서 받아 쓰고 저장하지 않는다.
+            prompt_block = build_prompt_block(
+                {
+                    "child": {
+                        "nickname": profile.get("name"),
+                        "age": profile.get("age"),
+                        "interests": profile.get("interests", []),
+                    },
+                    "previousSummaries": previous_summaries,
+                    "personalizationDocument": personalization_document,
+                }
+            )
             dynamic = build_dynamic_context(
-                child_name=profile["name"],
-                age=profile.get("age"),
-                interests=profile.get("interests", []),
+                prompt_block=prompt_block,
                 recent_turns=history,
                 retrieved_memory=memory,
             )

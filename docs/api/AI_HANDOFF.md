@@ -40,19 +40,23 @@
   "turnId": "44444444-4444-4444-8444-444444444444",
   "locale": "ko-KR",
   "child": {
-    "nickname": "도담",
+    "nickname": "하늘이",
     "interests": ["공룡", "우주"]
   },
   "previousTurns": [
     {
-      "role": "child",
-      "text": "나는 공룡을 좋아해."
-    },
-    {
-      "role": "assistant",
-      "text": "어떤 공룡이 가장 좋아?"
+      "sequence": 1,
+      "childText": "나는 공룡을 좋아해.",
+      "replyText": "어떤 공룡이 가장 좋아?"
     }
   ],
+  "previousSummaries": [
+    {
+      "topic": "운동",
+      "summary": "친구들과 축구하며 즐거운 시간을 보냄"
+    }
+  ],
+  "personalizationDocument": "공룡에 관심이 있다.",
   "deadline": "2026-10-31T22:00:30+09:00"
 }
 ```
@@ -64,10 +68,15 @@
 | `turnId` | 필수 | 현재 발화 턴 식별자 |
 | `locale` | 필수 | STT 및 AI 답변 언어 설정 |
 | `child.nickname` | 필수 | 아이를 부를 호칭 |
-| `child.interests` | 선택 | 답변 개인화에 필요한 관심사 |
+| `child.interests` | 선택 | 답변 개인화에 필요한 관심사. 없으면 `[]`. 목록이 아니면 AI는 빈 목록으로 보고 진행 |
 | `previousTurns` | 필수, 빈 배열 가능 | AI 문맥에 사용할 이전 대화 |
-| `previousTurns[].role` | 이전 대화가 있을 때 필수 | `child` 또는 `assistant` |
-| `previousTurns[].text` | 이전 대화가 있을 때 필수 | 사용이 허용된 텍스트 |
+| `previousTurns[].sequence` | 필수, 정수 | 세션 내 원래 턴 순서 |
+| `previousTurns[].childText` | 필수 키, 문자열 또는 `null` | 허용된 아이 발화문 |
+| `previousTurns[].replyText` | 필수 키, 문자열 또는 `null` | 허용된 AI 답변 |
+| `previousSummaries` | 선택, 없으면 빈 배열 | 지난 대화 요약 목록. 최신순 최대 3개. P0에서는 받기만 하고 답변에 쓰지 않음 |
+| `previousSummaries[].topic` | 선택 | 지난 대화 주제 |
+| `previousSummaries[].summary` | 선택 | 지난 대화 요약 본문 |
+| `personalizationDocument` | 선택, 문자열 또는 `null` | 저장·재사용이 허용된 개인화 문서(아이 메모). 없으면 `null`. P0에서는 받기만 하고 답변에 쓰지 않음 |
 | `deadline` | 필수 | BE에서 계산한 턴 처리 기한 |
 
 ### 요청 처리 규칙
@@ -76,8 +85,19 @@
 - `metadata`는 실제 JSON Part로 전송하며, 음성 파일은 Base64가 아닌 바이너리로 전송한다.
 - `requestId`, `conversationId`, `turnId`는 BE에서 생성하며 AI는 응답에 동일한 값을 반환한다.
 - `previousTurns`에는 안전성 정책상 AI 문맥 재사용이 허용된 텍스트만 포함한다.
+- `previousTurns`는 아이 발화와 AI 답변을 한 쌍으로 보낸다(도담도담 P0 BE–AI API 계약서). 첫 턴이면 `[]`이고, 현재 턴은 포함하지 않는다.
+- 미생성 또는 미허용인 쪽은 `null`로 보내고, 양쪽이 모두 `null`인 턴은 보내지 않는다. FE의 고정 첫 인사도 제외한다.
+- AI는 `sequence` 오름차순으로 정렬해서 쓰며, `null`이거나 빈 텍스트는 문맥에서 뺀다. `sequence`·`childText`·`replyText` 키가 없으면 `INVALID_REQUEST`다.
 - `OMITTED`로 처리된 원문이나 전송이 허용되지 않은 개인정보는 포함하지 않는다.
 - `previousTurns`의 최대 길이·개수 및 대화 문맥 선택 기준은 별도 협의한다.
+- `previousSummaries`는 선택 필드다. 보낼 요약이 없으면 빈 배열(`[]`)을 보내며, 필드를 빼도 된다.
+- `previousSummaries`는 최신순(가장 최근 요약이 먼저)으로 최대 3개를 보낸다. 3개를 넘게 받으면 AI는 앞에서부터 3개만 사용한다.
+- P0에서 AI는 답변 개인화에 프로필(`child.nickname`, `child.interests`)만 쓴다. `previousSummaries`는 형식대로 받아 두고 P1부터 답변에 쓴다.
+- `previousSummaries`에는 요약 API에서 저장·표시가 허용된 `topic`, `summary`만 포함한다.
+- `personalizationDocument`는 BE가 저장한 최신 문서를 그대로 보낸다. AI는 매 턴 요청에서 이 문서를 갱신하지 않으며, 요청 내용을 응답에 돌려주지 않는다.
+- P0에서 AI는 `personalizationDocument`를 형식대로 받아 두고 P1부터 답변에 쓴다. 1,000자를 넘으면 거절하지 않고 잘라서 쓴다.
+- `previousSummaries`, `personalizationDocument`, `child.interests`의 형식이 틀려도 AI는 그 정보만 빼고 답변을 계속 생성한다. `child`와 `child.nickname`은 필수이며 없으면 `INVALID_REQUEST`다.
+- `child.nickname`에는 캐릭터 이름인 "도담"을 쓰지 않는다(BE에서 제외).
 - 음성 크기·길이·MIME Type·코덱 지원 범위는 AI팀과 확정한다.
 
 ## 1.2 AI → BE 성공 응답

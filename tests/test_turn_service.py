@@ -17,6 +17,7 @@ from core.fakes import FakeEmotionClassifier, FakeLLM, FakeSTT, FakeTTS
 from core.interfaces import (
     EmotionLabel,
     LLMEngine,
+    LLMResult,
     SafetyChecker,
     SafetyResult,
     STTEngine,
@@ -57,8 +58,11 @@ def metadata(**overrides) -> dict:
         "locale": "ko-KR",
         "child": {"nickname": "도담", "interests": ["공룡", "우주"]},
         "previousTurns": [
-            {"role": "child", "text": "나는 공룡을 좋아해."},
-            {"role": "assistant", "text": "어떤 공룡이 가장 좋아?"},
+            {
+                "sequence": 1,
+                "childText": "나는 공룡을 좋아해.",
+                "replyText": "어떤 공룡이 가장 좋아?",
+            },
         ],
         "deadline": (NOW + timedelta(seconds=30)).isoformat(),
     }
@@ -310,6 +314,81 @@ def test_past_deadline():
     body, _ = run(meta=metadata(deadline=(NOW - timedelta(seconds=1)).isoformat()))
 
     assert body["error"] == {"stage": "REQUEST", "code": "DEADLINE_EXCEEDED"}
+
+
+# ---------------------------------------------------------------- 이전 턴 (계약서 형식)
+
+
+class _CapturingLLM(LLMEngine):
+    """LLM 에 들어간 가변 컨텍스트를 남긴다."""
+
+    name = "capturing_llm"
+
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    async def generate(self, **kwargs) -> LLMResult:
+        self.calls.append(kwargs)
+        return LLMResult(text="정말 재미있었겠다!", input_tokens=1, output_tokens=1, model=self.name)
+
+
+def _recent_lines(previous_turns) -> list[str]:
+    llm = _CapturingLLM()
+    body, _ = run(llm=llm, meta=metadata(previousTurns=previous_turns))
+    assert body["status"] == "SUCCEEDED"
+    dynamic = llm.calls[0]["dynamic_context"]
+    return dynamic.split("[방금까지 나눈 이야기]\n", 1)[1].splitlines() if "[방금까지 나눈 이야기]" in dynamic else []
+
+
+def test_previous_turns_contract_format_is_used_in_order():
+    # sequence 순서가 섞여 와도 오름차순으로 쓴다.
+    lines = _recent_lines(
+        [
+            {"sequence": 2, "childText": "우리 팀이 이겼어!", "replyText": "우와! 정말 신났겠네!"},
+            {"sequence": 1, "childText": "오늘 축구했어!", "replyText": "누가 이겼어?"},
+        ]
+    )
+
+    assert lines == [
+        "아이: 오늘 축구했어!",
+        "도담: 누가 이겼어?",
+        "아이: 우리 팀이 이겼어!",
+        "도담: 우와! 정말 신났겠네!",
+    ]
+
+
+def test_previous_turns_null_side_is_skipped():
+    lines = _recent_lines(
+        [
+            {"sequence": 1, "childText": None, "replyText": "어떤 놀이 좋아해?"},
+            {"sequence": 2, "childText": "숨바꼭질!", "replyText": None},
+            {"sequence": 3, "childText": None, "replyText": None},
+            {"sequence": 4, "childText": "  ", "replyText": ""},
+        ]
+    )
+
+    assert lines == ["도담: 어떤 놀이 좋아해?", "아이: 숨바꼭질!"]
+
+
+def test_previous_turns_empty_list():
+    assert _recent_lines([]) == []
+
+
+@pytest.mark.parametrize(
+    "bad_turn",
+    [
+        {"role": "child", "text": "이전 형식"},
+        {"childText": "sequence 없음", "replyText": None},
+        {"sequence": 1, "replyText": "childText 키 없음"},
+        {"sequence": 1, "childText": "replyText 키 없음"},
+    ],
+)
+def test_previous_turns_wrong_shape_is_invalid_request(bad_turn):
+    # 계약서상 sequence·childText·replyText 키는 모두 필수다(null 은 허용).
+    body, _ = run(meta=metadata(previousTurns=[bad_turn]))
+
+    assert body["status"] == "FAILED"
+    assert body["error"] == {"stage": "REQUEST", "code": "INVALID_REQUEST"}
 
 
 # ---------------------------------------------------------------- 오디오 참조

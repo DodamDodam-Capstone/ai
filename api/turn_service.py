@@ -28,9 +28,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from core.interfaces import (
     EmotionClassifier,
@@ -81,10 +81,40 @@ class ChildInfo(BaseModel):
     nickname: str
     interests: list[str] = Field(default_factory=list)
 
+    @field_validator("interests", mode="before")
+    @classmethod
+    def _lenient_interests(cls, value: Any) -> list[str]:
+        # 관심사가 잘못 와도 턴을 막지 않는다. 목록이 아니면 빈 목록,
+        # 목록이면 문자열만 남긴다. 정리와 길이 제한은 context.personalization 이 한다.
+        if not isinstance(value, list):
+            return []
+        return [item for item in value if isinstance(item, str)]
+
 
 class PreviousTurn(BaseModel):
-    role: Literal["child", "assistant"]
-    text: str
+    """이전 턴 하나. 도담도담 P0 BE–AI API 계약서 형식.
+
+    아이 발화와 도담 답변을 한 쌍으로 받는다. 허용되지 않았거나 만들어지지 않은
+    쪽은 null 이다.
+    """
+
+    sequence: int
+    childText: str | None
+    replyText: str | None
+
+
+def _history(turns: list[PreviousTurn]) -> list[tuple[str, str]]:
+    """계약서 형식 이력을 오케스트레이터 형식 [(역할, 텍스트), ...] 로 푼다.
+
+    sequence 오름차순으로 정렬하고, null 이거나 빈 텍스트는 뺀다.
+    """
+    history: list[tuple[str, str]] = []
+    for turn in sorted(turns, key=lambda t: t.sequence):
+        if turn.childText and turn.childText.strip():
+            history.append(("child", turn.childText))
+        if turn.replyText and turn.replyText.strip():
+            history.append(("assistant", turn.replyText))
+    return history
 
 
 class TurnRequest(BaseModel):
@@ -95,6 +125,15 @@ class TurnRequest(BaseModel):
     child: ChildInfo
     previousTurns: list[PreviousTurn]
     deadline: datetime
+    # 지난 대화 요약 [{topic, summary}, ...]. 최신순, 선택 필드이며 없으면 빈 목록.
+    # P0 답변에는 쓰지 않는다(context.personalization.USE_PREVIOUS_SUMMARIES).
+    # 개인화 실패가 턴을 막지 않도록 여기서는 형식을 검사하지 않는다.
+    # 잘못된 항목은 context.personalization 이 조용히 건너뛴다.
+    previousSummaries: Any = Field(default_factory=list)
+    # 저장·재사용이 허용된 개인화 문서(아이 메모). 문자열 또는 null, 선택 필드.
+    # P0 답변에는 쓰지 않는다(context.personalization.USE_PERSONALIZATION_DOCUMENT).
+    # 형식이 틀려도 턴을 막지 않도록 여기서는 검사하지 않는다.
+    personalizationDocument: Any = None
 
 
 # ---------------------------------------------------------------- 단계별 오류
@@ -305,7 +344,9 @@ class TurnService:
             orch.run(
                 audio,
                 profile={"name": req.child.nickname, "interests": req.child.interests},
-                history=[(t.role, t.text) for t in req.previousTurns],
+                history=_history(req.previousTurns),
+                previous_summaries=req.previousSummaries,
+                personalization_document=req.personalizationDocument,
                 synthesize=False,
             ),
             timeout=timeout,
