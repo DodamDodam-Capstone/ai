@@ -115,6 +115,7 @@ def anthropic_message(
     input_tokens=50,
     output_tokens=5,
     cache_read=10,
+    thinking_tokens=None,
     model="c1-2026-01-01",
 ):
     """Messages API 의 최종 Message 를 흉내 낸 객체."""
@@ -127,6 +128,11 @@ def anthropic_message(
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cache_read_input_tokens=cache_read,
+            output_tokens_details=(
+                SimpleNamespace(thinking_tokens=thinking_tokens)
+                if thinking_tokens is not None
+                else None
+            ),
         ),
     )
 

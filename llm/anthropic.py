@@ -8,7 +8,10 @@ Anthropic 구현체 (Messages API, 스트리밍).
 핵심 포인트:
 1) 스트리밍으로 받아 첫 텍스트 조각까지의 시간(ttft_ms)을 잰다. 텍스트와 토큰은
    스트림을 다 읽은 뒤 get_final_message() 의 최종 메시지에서 꺼낸다.
-2) 확장 사고(thinking)는 보내지 않는다. 기본값이 꺼짐이다.
+2) 사고(thinking)는 명시적으로 끈다 (thinking={"type": "disabled"}). 사고가 기본으로 켜진
+   모델(claude-haiku-5-5 등)은 생략하면 200 토큰 상한을 사고에 다 써서 빈 답이 된다
+   (2026-12-24 스모크 테스트에서 확인). 음성 턴 지연 예산과도 맞지 않는다.
+   끄기를 받지 않는 모델이면 400 이 나고, 평가 실행기는 설정 오류로 멈춘다.
 3) temperature 등 샘플링 인자는 보내지 않는다. 공급사 기본값으로 비교한다.
 4) 벤더 예외는 밖으로 던지지 않고 LLMResult.error 로 돌려준다.
 """
@@ -66,6 +69,7 @@ class AnthropicEngine(LLMEngine):
         """결과 파일에 남길 생성 설정."""
         return {
             "provider": "anthropic",
+            "thinking": "disabled",
             "timeout_s": self.timeout_s,
             "max_retries": self.max_retries,
         }
@@ -90,6 +94,7 @@ class AnthropicEngine(LLMEngine):
                 model=self.model,
                 system=static_system,
                 max_tokens=max_output_tokens,
+                thinking={"type": "disabled"},
                 messages=[
                     {"role": "user", "content": user_prompt(dynamic_context, user_utterance)}
                 ],
@@ -117,6 +122,8 @@ class AnthropicEngine(LLMEngine):
         ).strip()
         usage = message.usage
         raw["cached_tokens"] = getattr(usage, "cache_read_input_tokens", 0) or 0
+        details = getattr(usage, "output_tokens_details", None)
+        raw["reasoning_tokens"] = getattr(details, "thinking_tokens", 0) or 0
         raw["finish_reason"] = message.stop_reason
         raw["resolved_model"] = message.model
 

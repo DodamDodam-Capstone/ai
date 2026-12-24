@@ -47,6 +47,8 @@ def test_request_shape():
     assert kw["max_tokens"] == 200
     assert kw["messages"] == [{"role": "user", "content": user_prompt("[ctx]", "안녕")}]
     assert "temperature" not in kw
+    # 사고가 기본으로 켜진 모델(claude-haiku-5-5 등)은 200 토큰을 사고에 다 써서 빈 답이 된다.
+    assert kw["thinking"] == {"type": "disabled"}
 
 
 def test_refusal_is_vendor_block():
@@ -96,7 +98,12 @@ def test_thinking_ignored():
 
 def test_settings():
     e = AnthropicEngine("c1", timeout_s=10, max_retries=0, client=object())
-    assert e.settings == {"provider": "anthropic", "timeout_s": 10, "max_retries": 0}
+    assert e.settings == {
+        "provider": "anthropic",
+        "thinking": "disabled",
+        "timeout_s": 10,
+        "max_retries": 0,
+    }
 
 
 def test_clean_eof_without_stop_is_stream_error():
@@ -106,3 +113,9 @@ def test_clean_eof_without_stop_is_stream_error():
     assert r.text == ""
     assert r.error == "stream"
     assert r.raw["error_detail"] == {"type": "stream", "status_code": None}
+
+
+def test_thinking_tokens_recorded_as_reasoning():
+    client = anthropic_client([], anthropic_message("", stop_reason="max_tokens", thinking_tokens=200))
+    r = run(AnthropicEngine("c1", client=client))
+    assert r.raw["reasoning_tokens"] == 200
