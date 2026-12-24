@@ -26,6 +26,7 @@ from google import genai
 from google.genai import types
 
 from core.interfaces import LLMEngine, LLMResult
+from llm.common import user_prompt
 
 # 2026-08 기준 사용 가능한 저비용 모델
 #   gemini-3.1-flash-lite  $0.125/$0.750  (종료 예정 2027-05-07)
@@ -81,7 +82,7 @@ class GeminiEngine(LLMEngine):
             pass
 
         config = types.GenerateContentConfig(**kwargs)
-        prompt = f"{dynamic_context}\n\n아이의 말: {user_utterance}"
+        prompt = user_prompt(dynamic_context, user_utterance)
 
         t0 = time.perf_counter()
         resp = await self._client.aio.models.generate_content(

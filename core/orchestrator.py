@@ -203,7 +203,7 @@ class TurnOrchestrator:
         escalate = False
         risk = RiskSignal()
         forced_reply = None  # 값이 있으면 LLM 응답을 무시하고 해당 문장 반환
-        results = await _run_checkers(
+        results = await run_checkers(
             self.input_checkers, child_text, stage="input"
         )
         for r in results:
@@ -352,15 +352,12 @@ class TurnOrchestrator:
         Returns:
             (판정, 대체 문장) 튜플. 판정이 ALLOW 가 아니면 호출부가 재생성 여부를 결정.
         """
-        results = await _run_checkers(
+        results = await run_checkers(
             self.output_checkers, text, stage="output"
         )
-        top: SafetyResult | None = None
         for r in results:
             events.append(_event("output", r, text, attempt=attempt))
-            # 엄격히 클 때만 바꿔서 같은 순위에서는 앞의 것이 남는다.
-            if _output_rank(r) > (_output_rank(top) if top else 0):
-                top = r
+        top = top_output_result(results)
         if top is None:
             return Verdict.ALLOW, None
         return top.verdict, top.replacement
@@ -401,7 +398,26 @@ def _output_rank(r: SafetyResult) -> int:
     return 0
 
 
-async def _run_checkers(
+def top_output_result(results: list[SafetyResult]) -> SafetyResult | None:
+    """출력 판정들 중 가장 우선하는 것을 고른다. 모두 ALLOW 면 None.
+
+    엄격히 클 때만 바꿔서 같은 순위에서는 체커 목록상 앞의 것이 남는다.
+    평가 실행기(llm_eval/screen.py)도 이 함수를 써서 운영 판정과 갈라지지 않게 한다.
+
+    Args:
+        results: run_checkers 가 돌려준 출력 판정 목록.
+
+    Returns:
+        가장 높은 순위의 SafetyResult. 순위가 0(ALLOW)뿐이면 None.
+    """
+    top: SafetyResult | None = None
+    for r in results:
+        if _output_rank(r) > (_output_rank(top) if top else 0):
+            top = r
+    return top
+
+
+async def run_checkers(
     checkers: list[SafetyChecker], text: str, *, stage: str
 ) -> list[SafetyResult]:
     """체커들을 병렬로 돌리고, 예외는 checker_error_result 로 바꿔 돌려준다.

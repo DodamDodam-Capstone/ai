@@ -76,6 +76,8 @@ class LLMResult:
         blocked_by_vendor: 벤더가 자체 안전 필터로 차단한 경우 True (Gemini safety
             ratings 등).
         raw: 원본 응답 전문. 사후 분석용.
+        error: 호출 실패 분류 코드. 성공이면 None. 어댑터가 벤더 예외를 흡수하고 여기에
+            담는다. rate_limit / api_status / timeout / connection / stream / unknown.
     """
 
     text: str
@@ -84,6 +86,7 @@ class LLMResult:
     model: str = ""
     blocked_by_vendor: bool = False
     raw: dict = field(default_factory=dict)
+    error: str | None = None
 
 
 class LLMEngine(ABC):

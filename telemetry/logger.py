@@ -38,6 +38,11 @@ _FALLBACK_PRICE = max(PRICING.values(), key=lambda p: p[1])
 KEEP_EMOTION_LABEL_WHEN_REDACTED = True
 
 
+def is_priced(model: str) -> bool:
+    """PRICING 에 단가가 있는 모델인지. 없으면 estimate_cost 가 최고가로 계산한다."""
+    return model in PRICING
+
+
 def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
     """모델별 단가로 토큰 비용을 계산한다.
 
