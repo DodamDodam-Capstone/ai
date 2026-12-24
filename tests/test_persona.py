@@ -1,0 +1,49 @@
+"""페르소나 v0 보존과 v1 규칙 (SCRUM-213).
+
+v1 은 docs/SCRUM-210_child-dialogue-guidelines.md 를 규칙으로 옮긴 것이다.
+v0 는 이전/새 프롬프트 비교(llm_eval --persona v0)를 위해 한 글자도 바꾸지 않는다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+
+from context.persona import DEFAULT_PERSONA, PERSONA, PERSONA_V0, PERSONA_V1, PERSONAS
+
+# SCRUM-212 시점 PERSONA 의 sha1. 이 값이 바뀌면 v0 비교 결과를 재현할 수 없다.
+V0_SHA1 = "b4aef87cf6e91e7fc7062e24eb52277e65f46008"
+
+
+def test_v0_is_unchanged():
+    assert hashlib.sha1(PERSONA_V0.encode("utf-8")).hexdigest() == V0_SHA1
+
+
+def test_production_persona_is_v1():
+    assert DEFAULT_PERSONA == "v1"
+    assert PERSONA is PERSONA_V1
+    assert PERSONAS == {"v0": PERSONA_V0, "v1": PERSONA_V1}
+
+
+@pytest.mark.parametrize(
+    "stale",
+    ["유아", "3문장", "마지막에 짧은 질문", "화제를 돌립니다"],
+)
+def test_v1_drops_preschool_rules(stale):
+    assert stale not in PERSONA_V1
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "[매번 답하기 전에 이 순서로 판단합니다]",
+        "이모지",
+        "질문은 한 번에 하나까지만",
+        "바로 받아들이고",
+        "기억하는 척하지 않습니다",
+        "실제 경험을 지어내지 않습니다",
+    ],
+)
+def test_v1_carries_210_rules(rule):
+    assert rule in PERSONA_V1
