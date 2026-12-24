@@ -106,6 +106,12 @@ class AnthropicEngine(LLMEngine):
             return LLMResult(text="", model=self.model, raw=raw, error=classify_error(e))
         raw["latency_ms"] = (time.perf_counter() - t0) * 1000
 
+        if message.stop_reason is None:
+            # message_stop 없이 본문이 끝나도 SDK 는 예외 없이 그때까지의 스냅샷을 돌려준다.
+            # 잘린 답을 성공으로 기록하지 않도록 스트림 오류로 처리한다.
+            raw["error_detail"] = {"type": "stream", "status_code": None}
+            return LLMResult(text="", model=self.model, raw=raw, error="stream")
+
         text = "".join(
             b.text for b in (message.content or []) if getattr(b, "type", None) == "text"
         ).strip()

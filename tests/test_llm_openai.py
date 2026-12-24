@@ -134,3 +134,15 @@ def test_settings():
         "timeout_s": 10,
         "max_retries": 0,
     }
+
+
+def test_stream_read_to_end_after_terminal():
+    # 종료 이벤트에서 break 하면 본문이 덜 읽힌 채 닫혀 HTTP/1.1 연결이 재사용되지 않는다.
+    # 사례마다 새 연결 비용이 지연에 섞여 공급사 비교가 기운다.
+    from types import SimpleNamespace
+
+    trailing = SimpleNamespace(type="response.output_text.done")
+    client = openai_client([openai_terminal(openai_response()), trailing])
+    r = run(OpenAIEngine("m1", client=client))
+    assert r.text == "안녕!"
+    assert client.responses._stream.exhausted is True

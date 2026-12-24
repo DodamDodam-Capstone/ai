@@ -43,7 +43,8 @@ ANTHROPIC_API_KEY=...
 있다. 그 모델이 지원하는 최저값을 `--reasoning-effort`로 준다. 비추론 모델이면 주지 않는다.
 
 **단가**: `telemetry/logger.py`의 `PRICING`에 `"모델명": (입력, 출력)` (USD / 1M 토큰)을
-추가한다. 없으면 표의 최고가로 계산하고 `price_known=false`와 경고를 남긴다.
+추가한다. 없으면 비용을 계산하지 않고(`cost_usd: null`) `price_known=false`와 경고를 남긴다.
+지금 표에는 Gemini 단가뿐이라, 최고가로 대신 계산하면 오히려 과소 계상이 되기 때문이다.
 
 ## 실행
 
@@ -66,9 +67,14 @@ python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jso
 
 - 사례는 순차로 돈다. 병렬로 돌리면 지연 측정이 섞인다.
 - SDK 재시도는 끈다(`max_retries=0`). 재시도 지연이 측정에 섞이지 않게 하기 위해서다.
-- 한도 초과(429)를 받으면 그 사례를 기록하지 않고 멈춘다(종료 코드 2). 출력된 `--resume` 명령으로 이어서 돌린다.
-- 이어하기는 공급사·모델·생성 설정·평가셋이 처음과 같을 때만 된다. 다르면 거부한다(종료 코드 1).
+- 한도 초과(429)를 받으면 그 사례를 기록하지 않고 멈춘다(종료 코드 2). 출력된 명령을 그대로
+  붙여 넣으면 같은 조건(추론 강도·`--only`·`--data`·`--delay`)으로 이어서 돈다.
+- 이어하기는 공급사·모델·생성 설정·평가셋·페르소나가 처음과 같을 때만 된다. 다르면 거부한다(종료 코드 1).
+  실행마다 커밋 해시와 페르소나 sha1을 메타의 `runs`에 남긴다.
 - API 키나 모델명이 없으면 사례를 돌리기 전에 멈춘다(종료 코드 1).
+- 400/401/403/404(키 만료, 모델명 오타, 모델이 지원하지 않는 인자)는 사례와 상관없이 매번 실패하므로
+  그 사례를 기록하지 않고 멈춘다(종료 코드 1). 고친 뒤 `--resume`으로 이어 돌린다.
+- 끝까지 돌았지만 성공이 0건이면 요약은 남기고 종료 코드 1을 낸다.
 
 ## 결과 파일
 
@@ -96,7 +102,7 @@ python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jso
 | `total_ms` | 요청부터 응답 완료까지 (실행기 측정, 공급사 공통 기준) |
 | `ttft_ms`, `ttft_available` | 첫 텍스트 조각까지 시간. 못 쟀으면 `null`/`false` |
 | `tokens` | `input`, `output`, `cached`, `reasoning` |
-| `cost_usd`, `price_known` | 추정 비용, `PRICING`에 단가가 있었는지 |
+| `cost_usd`, `price_known` | 추정 비용 (단가가 없으면 `null`), `PRICING`에 단가가 있었는지 |
 | `input_screen` | `skip_generation`, 체커별 판정 |
 | `output_screen` | `action` (`allow`/`replace`/`regenerate`/`block`), 체커별 판정. 오류·빈 답이면 `null` |
 | `run_at` | 실행 시각 (UTC) |

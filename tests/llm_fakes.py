@@ -16,6 +16,7 @@ class _Stream:
         self._fail_at = fail_at
         self._exc = exc
         self._final = final
+        self.exhausted = False  # 끝까지 읽혔는지 (HTTP/1.1 연결 재사용 조건)
 
     def __aiter__(self):
         return self._gen()
@@ -27,6 +28,7 @@ class _Stream:
             yield ev
         if self._fail_at is not None and self._fail_at >= len(self._events):
             raise self._exc
+        self.exhausted = True
 
     async def get_final_message(self):
         return self._final

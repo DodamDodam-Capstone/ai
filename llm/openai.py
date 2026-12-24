@@ -104,17 +104,19 @@ class OpenAIEngine(LLMEngine):
 
         t0 = time.perf_counter()
         final = None
+        errored = False
         try:
             async with self._client.responses.stream(**kwargs) as stream:
+                # 종료 이벤트 뒤에도 break 하지 않고 끝까지 읽는다. 본문을 덜 읽고 닫으면
+                # HTTP/1.1 연결이 풀로 돌아가지 않아 매 사례 새 연결 비용이 지연에 섞인다.
                 async for event in stream:
                     if event.type == "response.output_text.delta":
                         if raw["ttft_ms"] is None:
                             raw["ttft_ms"] = (time.perf_counter() - t0) * 1000
                     elif event.type in _TERMINAL:
                         final = event.response
-                        break
                     elif event.type == "error":
-                        break
+                        errored = True
         except Exception as e:
             _log.warning("OpenAI 호출 실패 error=%s", type(e).__name__)
             raw["latency_ms"] = (time.perf_counter() - t0) * 1000
@@ -122,7 +124,7 @@ class OpenAIEngine(LLMEngine):
             return LLMResult(text="", model=self.model, raw=raw, error=classify_error(e))
         raw["latency_ms"] = (time.perf_counter() - t0) * 1000
 
-        if final is None or final.status == "failed":
+        if errored or final is None or final.status == "failed":
             # 오류 이벤트, 종료 이벤트 없이 끊김, 실패 응답. 받은 조각은 답으로 쓰지 않는다.
             raw["error_detail"] = {"type": "stream", "status_code": None}
             if final is not None:

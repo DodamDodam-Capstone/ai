@@ -97,3 +97,12 @@ def test_thinking_ignored():
 def test_settings():
     e = AnthropicEngine("c1", timeout_s=10, max_retries=0, client=object())
     assert e.settings == {"provider": "anthropic", "timeout_s": 10, "max_retries": 0}
+
+
+def test_clean_eof_without_stop_is_stream_error():
+    # SDK 는 message_stop 없이 끝나도 예외 없이 그때까지의 스냅샷을 돌려준다.
+    client = anthropic_client([anthropic_text("안녕 ")], anthropic_message("안녕 ", stop_reason=None))
+    r = run(AnthropicEngine("c1", client=client))
+    assert r.text == ""
+    assert r.error == "stream"
+    assert r.raw["error_detail"] == {"type": "stream", "status_code": None}

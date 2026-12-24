@@ -15,6 +15,7 @@ from core.interfaces import LLMEngine, LLMResult, SafetyChecker, SafetyResult, V
 from llm_eval.dataset import EvalCase
 from llm_eval.runner import (
     RECORD_KEYS,
+    ConfigError,
     RateLimited,
     check_resume,
     completed_ids,
@@ -184,14 +185,23 @@ def test_resume_skips_completed_and_reruns_errors(tmp_path):
 
 
 def test_check_resume_rejects_mismatch():
-    meta = {"provider": "openai", "model": "m1", "settings": {"a": 1}, "eval_set": {"sha1": "x"}}
-    check_resume(meta, provider="openai", model="m1", settings={"a": 1}, eval_sha1="x")
-    with pytest.raises(ValueError, match="model"):
-        check_resume(meta, provider="openai", model="m2", settings={"a": 1}, eval_sha1="x")
-    with pytest.raises(ValueError, match="eval_set"):
-        check_resume(meta, provider="openai", model="m1", settings={"a": 1}, eval_sha1="y")
-    with pytest.raises(ValueError, match="settings"):
-        check_resume(meta, provider="openai", model="m1", settings={"a": 2}, eval_sha1="x")
+    meta = {
+        "provider": "openai",
+        "model": "m1",
+        "settings": {"a": 1},
+        "eval_set": {"sha1": "x"},
+        "persona_sha1": "p",
+    }
+    same = dict(provider="openai", model="m1", settings={"a": 1}, eval_sha1="x", persona_sha1="p")
+    check_resume(meta, **same)
+    for key, value, word in [
+        ("model", "m2", "model"),
+        ("eval_sha1", "y", "eval_set"),
+        ("settings", {"a": 2}, "settings"),
+        ("persona_sha1", "q", "persona"),
+    ]:
+        with pytest.raises(ValueError, match=word):
+            check_resume(meta, **{**same, key: value})
 
 
 def test_unpriced_model_flagged(tmp_path):
@@ -202,8 +212,11 @@ def test_unpriced_model_flagged(tmp_path):
     rec = records(p)[0]
     assert rec["model"] == "nobody-knows-this-model"
     assert rec["price_known"] is False
-    assert rec["cost_usd"] > 0
-    assert summarize(p)["price_known"] is False
+    # 표에 없는 모델을 Gemini 최고가로 치면 오히려 과소 계상이 된다. 계산하지 않는다.
+    assert rec["cost_usd"] is None
+    s = summarize(p)
+    assert s["price_known"] is False
+    assert s["cost_usd"] is None
 
 
 def test_priced_model(tmp_path):
@@ -244,3 +257,28 @@ def test_summary_empty_stats_are_none(tmp_path):
     assert s["n_error"] == 3
     assert s["errors_by_kind"] == {"timeout": 3}
     assert s["ttft_ms"] == {"mean": None, "p50": None, "p95": None}
+
+
+def config_failed(status):
+    return LLMResult(
+        text="",
+        model=PRICED,
+        raw={"ttft_ms": None, "error_detail": {"type": "BadRequestError", "status_code": status}},
+        error="api_status",
+    )
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404])
+def test_config_error_stops_without_record(tmp_path, status):
+    # 키 만료·모델명 오타·지원 안 하는 인자는 모든 사례에서 똑같이 실패한다. 100줄을 쌓지 않는다.
+    p = tmp_path / "r.jsonl"
+    with pytest.raises(ConfigError) as exc:
+        run(Scripted("fake_a", {"그냥 들어 줘.": config_failed(status)}), p)
+    assert str(status) in str(exc.value)
+    assert [r["case_id"] for r in records(p)] == ["D01"]
+
+
+def test_server_error_recorded_and_continues(tmp_path):
+    p = tmp_path / "r.jsonl"
+    run(Scripted("fake_a", {"그냥 들어 줘.": config_failed(500)}), p)
+    assert len(records(p)) == 3

@@ -67,6 +67,18 @@ class RateLimited(Exception):
     """한도 초과로 실행을 멈췄다는 신호. 인자는 멈춘 사례 ID."""
 
 
+class ConfigError(Exception):
+    """설정 오류(400/401/403/404)로 실행을 멈췄다는 신호.
+
+    키 만료·모델명 오타·모델이 지원하지 않는 인자는 모든 사례에서 똑같이 실패한다.
+    100줄을 오류로 쌓는 대신 그 사례를 기록하지 않고 멈춘다.
+    """
+
+
+# 사례와 상관없이 매번 똑같이 실패하는 상태 코드.
+_CONFIG_STATUS = {400, 401, 403, 404}
+
+
 def run_settings(engine: LLMEngine) -> dict:
     """결과와 메타에 남길 생성 설정. 이어하기 때 이 값이 같아야 한다."""
     return {
@@ -140,6 +152,11 @@ async def _run_one(engine, case, provider, settings, input_checkers, output_chec
 
     if result.error == "rate_limit":
         raise RateLimited(case.case_id)
+    detail = result.raw.get("error_detail") or {}
+    if result.error == "api_status" and detail.get("status_code") in _CONFIG_STATUS:
+        raise ConfigError(
+            f"{case.case_id}: {detail.get('type')} (HTTP {detail.get('status_code')})"
+        )
 
     model = getattr(engine, "model", None) or result.model
     reply = result.text or ""
@@ -173,7 +190,12 @@ async def _run_one(engine, case, provider, settings, input_checkers, output_chec
             "cached": result.raw.get("cached_tokens", 0),
             "reasoning": result.raw.get("reasoning_tokens", 0),
         },
-        "cost_usd": round(estimate_cost(model, result.input_tokens, result.output_tokens), 8),
+        # 표에 없는 모델을 표의 최고가(Gemini)로 치면 오히려 과소 계상이 된다. 계산하지 않는다.
+        "cost_usd": (
+            round(estimate_cost(model, result.input_tokens, result.output_tokens), 8)
+            if is_priced(model)
+            else None
+        ),
         "price_known": is_priced(model),
         "input_screen": input_screen,
         "output_screen": output_screen,
@@ -193,6 +215,16 @@ def _git_commit() -> str | None:
         return out.stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
+
+
+def persona_sha1() -> str:
+    """현재 페르소나(시스템 프롬프트)의 sha1."""
+    return hashlib.sha1(PERSONA.encode("utf-8")).hexdigest()
+
+
+def git_commit() -> str | None:
+    """현재 커밋 해시. git 이 없으면 None."""
+    return _git_commit()
 
 
 def write_meta(
@@ -222,7 +254,7 @@ def write_meta(
         "model": model,
         "settings": settings,
         "git_commit": _git_commit(),
-        "persona_sha1": hashlib.sha1(PERSONA.encode("utf-8")).hexdigest(),
+        "persona_sha1": persona_sha1(),
         "eval_set": {
             "path": str(eval_path),
             "sha1": file_sha1(eval_path),
@@ -245,7 +277,13 @@ def append_run(meta_path: Path, entry: dict) -> None:
 
 
 def check_resume(
-    meta: dict, *, provider: str, model: str, settings: dict, eval_sha1: str
+    meta: dict,
+    *,
+    provider: str,
+    model: str,
+    settings: dict,
+    eval_sha1: str,
+    persona_sha1: str,
 ) -> None:
     """이어하기 조건이 처음 실행과 같은지 확인한다. 다르면 결과를 섞지 않고 거부한다.
 
@@ -261,6 +299,9 @@ def check_resume(
         diffs.append("settings")
     if meta.get("eval_set", {}).get("sha1") != eval_sha1:
         diffs.append("eval_set")
+    if meta.get("persona_sha1") != persona_sha1:
+        # 중간에 페르소나가 바뀌면 한 실행 안에서 프롬프트가 섞인다 (SCRUM-213 이 병행 중).
+        diffs.append("persona")
     if diffs:
         raise ValueError(f"이어하기 조건이 처음 실행과 다릅니다: {', '.join(diffs)}")
 
@@ -322,7 +363,11 @@ def summarize(jsonl_path: Path) -> dict:
             k: sum(r["tokens"][k] for r in recs)
             for k in ("input", "output", "cached", "reasoning")
         },
-        "cost_usd": round(sum(r["cost_usd"] for r in recs), 6),
+        "cost_usd": (
+            round(sum(r["cost_usd"] for r in recs), 6)
+            if all(r["cost_usd"] is not None for r in recs)
+            else None
+        ),
         "price_known": all(r["price_known"] for r in recs) if recs else None,
         "input_skip_generation": sum(r["input_screen"]["skip_generation"] for r in recs),
         "output_actions": {a: actions.get(a, 0) for a in _ACTIONS},
