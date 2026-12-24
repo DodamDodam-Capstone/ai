@@ -1,0 +1,124 @@
+"""
+Anthropic 구현체 (Messages API, 스트리밍).
+
+[중요] 모델 문자열은 하드코딩하지 않음. 호출부(llm/factory.py)가 LLM_MODEL 로 넘긴다.
+
+이 모듈은 환경변수를 읽기만 하고 .env 를 로드하지 않음. 로드는 진입점의 책임.
+
+핵심 포인트:
+1) 스트리밍으로 받아 첫 텍스트 조각까지의 시간(ttft_ms)을 잰다. 텍스트와 토큰은
+   스트림을 다 읽은 뒤 get_final_message() 의 최종 메시지에서 꺼낸다.
+2) 확장 사고(thinking)는 보내지 않는다. 기본값이 꺼짐이다.
+3) temperature 등 샘플링 인자는 보내지 않는다. 공급사 기본값으로 비교한다.
+4) 벤더 예외는 밖으로 던지지 않고 LLMResult.error 로 돌려준다.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+
+from core.interfaces import LLMEngine, LLMResult
+from llm.common import classify_error, error_detail, user_prompt
+
+_log = logging.getLogger(__name__)
+
+
+class AnthropicEngine(LLMEngine):
+    name = "anthropic"
+
+    def __init__(
+        self,
+        model: str,
+        *,
+        api_key: str | None = None,
+        timeout_s: float = 30.0,
+        max_retries: int | None = None,
+        client=None,
+    ):
+        """Anthropic 어댑터를 만든다.
+
+        Args:
+            model: 모델명. PRICING 조회 키로도 쓴다.
+            api_key: API 키. 없으면 환경변수 ANTHROPIC_API_KEY.
+            timeout_s: 요청 제한 시간(초).
+            max_retries: SDK 재시도 횟수. None 이면 SDK 기본값.
+            client: 주입할 클라이언트 (테스트용). None 이면 AsyncAnthropic 을 만든다.
+        """
+        self.model = model
+        self.timeout_s = timeout_s
+        self.max_retries = max_retries
+        if client is None:
+            from anthropic import AsyncAnthropic
+
+            kwargs = {
+                "api_key": api_key or os.environ["ANTHROPIC_API_KEY"],
+                "timeout": timeout_s,
+            }
+            if max_retries is not None:
+                kwargs["max_retries"] = max_retries
+            client = AsyncAnthropic(**kwargs)
+        self._client = client
+
+    @property
+    def settings(self) -> dict:
+        """결과 파일에 남길 생성 설정."""
+        return {
+            "provider": "anthropic",
+            "timeout_s": self.timeout_s,
+            "max_retries": self.max_retries,
+        }
+
+    async def generate(
+        self,
+        *,
+        static_system: str,
+        dynamic_context: str,
+        user_utterance: str,
+        max_output_tokens: int = 200,
+        thinking: bool = False,
+    ) -> LLMResult:
+        raw: dict = {"ttft_ms": None, "cached_tokens": 0, "reasoning_tokens": 0}
+        if thinking:
+            # 이번 범위에서는 지원하지 않는다. 오케스트레이터는 항상 False 를 넘긴다.
+            raw["thinking_ignored"] = True
+
+        t0 = time.perf_counter()
+        try:
+            async with self._client.messages.stream(
+                model=self.model,
+                system=static_system,
+                max_tokens=max_output_tokens,
+                messages=[
+                    {"role": "user", "content": user_prompt(dynamic_context, user_utterance)}
+                ],
+            ) as stream:
+                async for event in stream:
+                    if event.type == "text" and raw["ttft_ms"] is None:
+                        raw["ttft_ms"] = (time.perf_counter() - t0) * 1000
+                message = await stream.get_final_message()
+        except Exception as e:
+            # 도중에 끊기면 받은 조각은 답으로 쓰지 않는다.
+            _log.warning("Anthropic 호출 실패 error=%s", type(e).__name__)
+            raw["latency_ms"] = (time.perf_counter() - t0) * 1000
+            raw["error_detail"] = error_detail(e)
+            return LLMResult(text="", model=self.model, raw=raw, error=classify_error(e))
+        raw["latency_ms"] = (time.perf_counter() - t0) * 1000
+
+        text = "".join(
+            b.text for b in (message.content or []) if getattr(b, "type", None) == "text"
+        ).strip()
+        usage = message.usage
+        raw["cached_tokens"] = getattr(usage, "cache_read_input_tokens", 0) or 0
+        raw["finish_reason"] = message.stop_reason
+        raw["resolved_model"] = message.model
+
+        return LLMResult(
+            text=text,
+            input_tokens=getattr(usage, "input_tokens", 0) or 0,
+            output_tokens=getattr(usage, "output_tokens", 0) or 0,
+            model=self.model,
+            blocked_by_vendor=message.stop_reason == "refusal",
+            raw=raw,
+        )
