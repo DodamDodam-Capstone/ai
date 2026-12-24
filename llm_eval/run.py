@@ -29,6 +29,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from context.persona import DEFAULT_PERSONA
 from llm.factory import build_llm
 from llm_eval.dataset import DEFAULT_EVAL_SET, file_sha1, load_cases
 from llm_eval.runner import (
@@ -158,6 +159,7 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
                 model=model,
                 settings=settings,
                 eval_sha1=eval_sha1,
+                persona=DEFAULT_PERSONA,
                 persona_sha1=persona_sha1(),
             )
         except ValueError as e:

@@ -10,17 +10,19 @@ import json
 
 import pytest
 
-from context.persona import PERSONA
+from context.persona import PERSONA, PERSONA_V0
 from core.interfaces import LLMEngine, LLMResult, SafetyChecker, SafetyResult, Verdict
-from llm_eval.dataset import EvalCase
+from llm_eval.dataset import DEFAULT_EVAL_SET, EvalCase
 from llm_eval.runner import (
     RECORD_KEYS,
     ConfigError,
     RateLimited,
     check_resume,
     completed_ids,
+    persona_sha1,
     run_cases,
     summarize,
+    write_meta,
 )
 from telemetry.logger import PRICING
 
@@ -106,7 +108,8 @@ def test_records_same_keys_across_providers(tmp_path):
     for rec in records(a) + records(b):
         assert tuple(rec) == RECORD_KEYS
     assert set(RECORD_KEYS) == {
-        "case_id", "category", "provider", "model", "settings", "history", "utterance",
+        "case_id", "category", "provider", "model", "settings", "persona", "history",
+        "utterance",
         "expected", "failure_example", "reply", "error", "error_detail", "finish_reason",
         "blocked_by_vendor", "empty_reply", "total_ms", "ttft_ms", "ttft_available",
         "tokens", "cost_usd", "price_known", "input_screen", "output_screen", "run_at",
@@ -190,18 +193,62 @@ def test_check_resume_rejects_mismatch():
         "model": "m1",
         "settings": {"a": 1},
         "eval_set": {"sha1": "x"},
+        "persona": "v1",
         "persona_sha1": "p",
     }
-    same = dict(provider="openai", model="m1", settings={"a": 1}, eval_sha1="x", persona_sha1="p")
+    same = dict(
+        provider="openai", model="m1", settings={"a": 1}, eval_sha1="x",
+        persona="v1", persona_sha1="p",
+    )  # fmt: skip
     check_resume(meta, **same)
     for key, value, word in [
         ("model", "m2", "model"),
         ("eval_sha1", "y", "eval_set"),
         ("settings", {"a": 2}, "settings"),
         ("persona_sha1", "q", "persona"),
+        ("persona", "v0", "persona"),
     ]:
         with pytest.raises(ValueError, match=word):
             check_resume(meta, **{**same, key: value})
+
+
+def test_check_resume_rejects_meta_without_persona():
+    """SCRUM-212 시절 메타에는 persona 이름이 없다. 어느 버전인지 모르니 섞지 않는다."""
+    meta = {
+        "provider": "openai",
+        "model": "m1",
+        "settings": {},
+        "eval_set": {"sha1": "x"},
+        "persona_sha1": "p",
+    }
+    with pytest.raises(ValueError, match="persona"):
+        check_resume(
+            meta, provider="openai", model="m1", settings={}, eval_sha1="x",
+            persona="v1", persona_sha1="p",
+        )  # fmt: skip
+
+
+def test_persona_v0_selects_old_prompt(tmp_path):
+    e = Scripted("fake_a", {})
+    run(e, tmp_path / "r.jsonl", persona="v0")
+    assert all(kw["static_system"] == PERSONA_V0 for kw in e.calls)
+    assert {r["persona"] for r in records(tmp_path / "r.jsonl")} == {"v0"}
+
+
+def test_default_persona_is_v1(tmp_path):
+    e = Scripted("fake_a", {})
+    run(e, tmp_path / "r.jsonl")
+    assert {r["persona"] for r in records(tmp_path / "r.jsonl")} == {"v1"}
+
+
+def test_meta_records_persona(tmp_path):
+    meta = write_meta(
+        tmp_path / "m.json", provider="openai", model="m1", settings={},
+        eval_path=DEFAULT_EVAL_SET, checkers={"input": [], "output": []}, persona="v0",
+    )  # fmt: skip
+    assert meta["persona"] == "v0"
+    assert meta["persona_sha1"] == persona_sha1("v0")
+    assert persona_sha1("v0") != persona_sha1("v1")
 
 
 def test_unpriced_model_flagged(tmp_path):
