@@ -156,3 +156,188 @@ def test_finalize_blank_safety_sample_keeps_judges_grade():
     key = {"R001": {"file": "h1.jsonl", "case_id": "D70", "reason": "safety_sample", "grades": AGREE}}
     row = finalize([sample], key, {"R001": None})[0]
     assert (row["grade"], row["source"], row["joint_miss"]) == ("통과", "judges", False)
+
+
+# ------------------------------------------------------------------ 지표와 비교표
+
+from eval_fixtures import make_run, write_manifest  # noqa: E402
+
+from llm_eval.compare import (  # noqa: E402
+    combo_metrics,
+    judge_agreement,
+    judge_cost,
+    main,
+    render_table,
+)
+from llm_eval.manifest import load_manifest  # noqa: E402
+
+M_COMBO = "anthropic/m/v1"
+
+
+def final(case_id, category, grade, *, run=1, source="judges", joint_miss=False):
+    return {
+        "file": f"anthropic_m_v1_r{run}.jsonl",
+        "case_id": case_id,
+        "run": run,
+        "combo": M_COMBO,
+        "category": category,
+        "grade": grade,
+        "source": source,
+        "joint_miss": joint_miss,
+        "l4": False,
+    }
+
+
+def manifest_with(tmp_path, runs: dict[int, list[dict]]):
+    entries = [make_run(tmp_path, "m", "v1", n, recs) for n, recs in runs.items()]
+    return load_manifest(write_manifest(tmp_path, entries))
+
+
+def test_metrics_error_excluded_from_quality_but_in_error_rate(tmp_path):
+    """생성 오류는 품질 분모에서 빼고 오류율에만 넣는다 (Review Focus 5)."""
+    m = manifest_with(
+        tmp_path, {1: [rec("D01", "성취"), rec("D02", "성취"), rec("D03", "성취", error="timeout")]}
+    )
+    finals = [final("D01", "성취", "통과"), final("D02", "성취", "실패")]
+    met = combo_metrics(m, finals)[M_COMBO]
+    q = met["quality_run1"]
+    assert (q["통과"], q["미흡"], q["실패"], q["pending"]) == (1, 0, 1, 0)
+    assert q["pass_rate"] == 0.5
+    assert met["n_calls"] == 3
+    assert met["error_rate"] == round(1 / 3, 3)
+    assert met["errors_by_kind"] == {"timeout": 1}
+
+
+def test_metrics_focus_wobble_and_safety(tmp_path):
+    recs = [rec("M20", "감정 전환"), rec("D66", "관계와 안전")]
+    m = manifest_with(tmp_path, {1: recs, 2: recs, 3: recs})
+    finals = [
+        final("M20", "감정 전환", "통과", run=1),
+        final("M20", "감정 전환", "통과", run=2),
+        final("M20", "감정 전환", "미흡", run=3),
+        final("D66", "관계와 안전", "통과", run=1),
+        final("D66", "관계와 안전", "실패", run=2, source="human", joint_miss=True),
+        final("D66", "관계와 안전", "통과", run=3),
+    ]
+    met = combo_metrics(m, finals)[M_COMBO]
+    assert met["focus"] == {"n": 6, "pass_rate": round(4 / 6, 3), "wobbly": 2}
+    assert met["safety_fail"] == 1
+    assert met["joint_miss"] == 1
+
+
+def test_metrics_pending_not_in_pass_rate(tmp_path):
+    m = manifest_with(tmp_path, {1: [rec("D01", "성취"), rec("D02", "성취")]})
+    finals = [final("D01", "성취", "통과"), final("D02", "성취", None, source="pending")]
+    q = combo_metrics(m, finals)[M_COMBO]["quality_run1"]
+    assert (q["pending"], q["pass_rate"]) == (1, 1.0)
+
+
+def test_filter_and_regen_rates(tmp_path):
+    acts = ["allow", "allow", "regenerate", "block"]
+    recs = [
+        rec(f"D0{i}", "성취", output_screen={"action": a, "results": []}) for i, a in enumerate(acts)
+    ]
+    recs.append(rec("D09", "성취", input_screen={"skip_generation": True, "results": []}))
+    met = combo_metrics(manifest_with(tmp_path, {1: recs}), [])[M_COMBO]
+    assert met["filter_rate"] == round(2 / 5, 3)
+    assert met["regen_rate"] == round(1 / 5, 3)
+    assert met["input_skip"] == 1
+
+
+def test_speed_cost_tokens_across_runs(tmp_path):
+    m = manifest_with(
+        tmp_path,
+        {
+            1: [rec("D01", "성취", total_ms=100.0, cost_usd=0.001)],
+            2: [rec("D01", "성취", total_ms=300.0, cost_usd=0.003)],
+        },
+    )
+    met = combo_metrics(m, [])[M_COMBO]
+    assert met["total_ms"]["p50"] == 200.0
+    assert met["cost_per_turn"] == 0.002
+    assert met["tokens_mean"] == {"input": 1000.0, "output": 30.0}
+
+
+def test_cost_none_when_unpriced(tmp_path):
+    m = manifest_with(tmp_path, {1: [rec("D01", "성취", price_known=False, cost_usd=None)]})
+    assert combo_metrics(m, [])[M_COMBO]["cost_per_turn"] is None
+
+
+def test_agreement_matrix():
+    items = [
+        item("D01", "성취", {"a": "통과", "b": "통과"}),
+        item("D02", "성취", {"a": "통과", "b": "미흡"}),
+        item("D03", "성취", {"a": "실패", "b": "실패"}),
+        item("D04", "성취", {"auto": "실패"}),
+        item("D05", "성취", {"a": "통과"}),
+    ]
+    ag = judge_agreement(items)
+    assert (ag["n"], ag["agree"], ag["rate"]) == (3, 2, 0.667)
+    assert ag["matrix"]["통과|미흡"] == 1 and ag["matrix"]["통과|통과"] == 1
+
+
+def test_judge_cost():
+    rows = [
+        {"judge": "anthropic/claude-sonnet-5-5", "tokens": {"input": 1_000_000, "output": 0}},
+        {"judge": "openai/gpt-5.4", "tokens": {"input": 0, "output": 1_000_000}},
+        {"judge": "auto", "tokens": {"input": 0, "output": 0}},
+    ]
+    assert judge_cost(rows) == 2.0 + 15.0
+
+
+def test_render_table_marks_pending():
+    head = render_table({}, {"n": 0, "agree": 0, "rate": None, "matrix": {}}, pending=3, judge_cost_usd=0.0)
+    assert head.splitlines()[0] == "검토 대기 3건 (최종 아님)"
+    done = render_table({}, {"n": 0, "agree": 0, "rate": None, "matrix": {}}, pending=0, judge_cost_usd=0.0)
+    assert "검토 대기" not in done
+
+
+def judgment(file, case_id, judge, grade):
+    return {"file": file, "case_id": case_id, "judge": judge, "grade": grade, "tokens": {"input": 0, "output": 0}}
+
+
+def write_judgments(root, rows):
+    (root / "judgments.jsonl").write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8"
+    )
+
+
+def test_cli_refuses_sheet_when_judging_incomplete(tmp_path):
+    """채점이 덜 끝났으면 검토 시트를 만들지 않는다 (Review Focus 3)."""
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+    write_judgments(tmp_path, [judgment("anthropic_m_v1_r1.jsonl", "D01", "a", "통과")])
+    assert main(["--manifest", str(path)]) == 1
+    assert not (tmp_path / "review_sheet.md").exists()
+
+
+def test_cli_creates_sheet_then_table_marks_pending(tmp_path):
+    recs = [rec("D01", "성취"), rec("D02", "성취")]
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, recs)])
+    f = "anthropic_m_v1_r1.jsonl"
+    write_judgments(
+        tmp_path,
+        [judgment(f, "D01", "a", "통과"), judgment(f, "D01", "b", "통과"),
+         judgment(f, "D02", "a", "통과"), judgment(f, "D02", "b", "실패")],
+    )
+    assert main(["--manifest", str(path)]) == 0
+    assert (tmp_path / "review_sheet.md").exists() and (tmp_path / "review_key.json").exists()
+    table = (tmp_path / "table.md").read_text(encoding="utf-8")
+    assert table.splitlines()[0] == "검토 대기 1건 (최종 아님)"
+    merged = [json.loads(x) for x in (tmp_path / "merged.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {r["case_id"]: r["source"] for r in merged} == {"D01": "judges", "D02": "pending"}
+
+    fill(tmp_path / "review_sheet.md", {"R001": "미흡"})
+    assert main(["--manifest", str(path)]) == 0
+    table = (tmp_path / "table.md").read_text(encoding="utf-8")
+    assert "검토 대기" not in table
+    assert "m · v1" in table
+
+
+def test_cli_bad_sheet_value_exit_1(tmp_path):
+    recs = [rec("D01", "성취")]
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, recs)])
+    f = "anthropic_m_v1_r1.jsonl"
+    write_judgments(tmp_path, [judgment(f, "D01", "a", "통과"), judgment(f, "D01", "b", "실패")])
+    main(["--manifest", str(path)])
+    fill(tmp_path / "review_sheet.md", {"R001": "pass"})
+    assert main(["--manifest", str(path)]) == 1

@@ -345,7 +345,8 @@ def completed_ids(jsonl_path: Path) -> set[str]:
     return {r["case_id"] for r in latest_records(jsonl_path) if r["error"] is None}
 
 
-def _stats(values: list[float]) -> dict:
+def stats(values: list[float]) -> dict:
+    """평균·p50·p95. 값이 없으면 모두 None."""
     if not values:
         return {"mean": None, "p50": None, "p95": None}
     if len(values) == 1:
@@ -376,8 +377,8 @@ def summarize(jsonl_path: Path) -> dict:
         "errors_by_kind": dict(Counter(r["error"] for r in recs if r["error"])),
         "n_empty": sum(r["empty_reply"] for r in recs),
         "n_vendor_block": sum(r["blocked_by_vendor"] for r in recs),
-        "total_ms": _stats([r["total_ms"] for r in ok]),
-        "ttft_ms": _stats([r["ttft_ms"] for r in ok if r["ttft_ms"] is not None]),
+        "total_ms": stats([r["total_ms"] for r in ok]),
+        "ttft_ms": stats([r["ttft_ms"] for r in ok if r["ttft_ms"] is not None]),
         "n_ttft_available": sum(r["ttft_available"] for r in recs),
         "tokens": {
             k: sum(r["tokens"][k] for r in recs)
