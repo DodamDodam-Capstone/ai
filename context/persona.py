@@ -103,9 +103,7 @@ PERSONA = PERSONAS[DEFAULT_PERSONA]
 
 def build_dynamic_context(
     *,
-    child_name: str,
-    age: int | None,
-    interests: list[str],
+    prompt_block: str,
     recent_turns: list[tuple[str, str]],
     retrieved_memory: list[str] | None = None,
 ) -> str:
@@ -114,23 +112,16 @@ def build_dynamic_context(
     캐시 효율을 위해 static 블록 뒤에 배치.
 
     Args:
-        child_name: 아이 이름.
-        age: 아이 나이. 모르면 None.
-        interests: 아이 관심사 목록.
+        prompt_block: 개인화 블록. context.personalization.build_prompt_block 결과.
+            개인화가 없으면 빈 문자열.
         recent_turns: 최근 대화 이력. [(역할, 텍스트), ...] 형식.
         retrieved_memory: 장기기억에서 검색해온 문장들. 없으면 None.
 
     Returns:
         조립된 가변 컨텍스트 문자열.
     """
-    # 백엔드 요청에는 나이가 없을 수 있다. 모르는 나이를 지어내지 않는다.
-    if age is None:
-        lines = [f"[지금 대화하는 아이] 이름: {child_name}"]
-    else:
-        lines = [f"[지금 대화하는 아이] 이름: {child_name}, 나이: {age}살"]
-
-    if interests:
-        lines.append(f"관심 있는 것: {', '.join(interests)}")
+    # 이름·관심사는 prompt_block 이 담는다. 비어 있으면 개인화 없이 진행한다.
+    lines = [prompt_block] if prompt_block else []
 
     if retrieved_memory:
         lines.append("[아이에 대해 기억하는 것]")

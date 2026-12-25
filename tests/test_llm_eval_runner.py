@@ -144,7 +144,9 @@ def test_dynamic_context_uses_fixed_profile(tmp_path):
     assert kw["static_system"] == PERSONA
     assert "하늘" in kw["dynamic_context"]
     assert "8살" in kw["dynamic_context"]
-    assert "관심 있는 것" not in kw["dynamic_context"]
+    assert "좋아하는 것" not in kw["dynamic_context"]
+    # 운영과 같은 개인화 블록(사용 규칙 포함)이 들어간다.
+    assert "[사용 규칙]" in kw["dynamic_context"]
     assert "아이: 용이야!" in kw["dynamic_context"]
     assert kw["max_output_tokens"] == 200
     assert kw["thinking"] is False
