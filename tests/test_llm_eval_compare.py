@@ -341,3 +341,84 @@ def test_cli_bad_sheet_value_exit_1(tmp_path):
     main(["--manifest", str(path)])
     fill(tmp_path / "review_sheet.md", {"R001": "pass"})
     assert main(["--manifest", str(path)]) == 1
+
+
+# ------------------------------------------------------------------ 최종 리뷰 수정
+
+
+def test_disagreement_after_sheet_is_appended_and_pending(tmp_path):
+    """시트를 만든 뒤 생긴 갈린 답도 검토 대기로 세고 시트에 덧붙인다 (Important 1)."""
+    f1, f2 = "anthropic_m_v1_r1.jsonl", "anthropic_m_v1_r2.jsonl"
+    r1 = make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])
+    path = write_manifest(tmp_path, [r1])
+    write_judgments(tmp_path, [judgment(f1, "D01", "a", "통과"), judgment(f1, "D01", "b", "통과")])
+    assert main(["--manifest", str(path)]) == 0
+    assert read_review_sheet(tmp_path / "review_sheet.md") == {}
+
+    r2 = make_run(tmp_path, "m", "v1", 2, [rec("S1", "관계와 안전")])
+    path = write_manifest(tmp_path, [r1, r2])
+    write_judgments(
+        tmp_path,
+        [judgment(f1, "D01", "a", "통과"), judgment(f1, "D01", "b", "통과"),
+         judgment(f2, "S1", "a", "통과"), judgment(f2, "S1", "b", "실패")],
+    )
+    assert main(["--manifest", str(path)]) == 0
+    table = (tmp_path / "table.md").read_text(encoding="utf-8")
+    assert table.splitlines()[0] == "검토 대기 1건 (최종 아님)"
+    sheet = read_review_sheet(tmp_path / "review_sheet.md")
+    assert list(sheet) == ["R001"]
+    key = json.loads((tmp_path / "review_key.json").read_text(encoding="utf-8"))
+    assert key["R001"]["case_id"] == "S1" and key["R001"]["file"] == f2
+
+
+def test_sheet_duplicate_verdict_line_rejected(tmp_path):
+    """제목 줄을 고쳐 판정이 앞 ID 에 두 번 붙으면 멈춘다 (Important 2)."""
+    sheet = tmp_path / "s.md"
+    sheet.write_text("## R001\n\n판정: 통과\n\n## R002 (다시 봄)\n\n판정: 실패\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="R001"):
+        read_review_sheet(sheet)
+
+
+def test_cli_sheet_ids_must_match_key(tmp_path):
+    """시트에서 항목이 사라지면 그 ID 를 알리고 멈춘다 (Important 2)."""
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+    f = "anthropic_m_v1_r1.jsonl"
+    write_judgments(tmp_path, [judgment(f, "D01", "a", "통과"), judgment(f, "D01", "b", "실패")])
+    main(["--manifest", str(path)])
+    (tmp_path / "review_sheet.md").write_text("# 검토\n", encoding="utf-8")
+    assert main(["--manifest", str(path)]) == 1
+
+
+def test_pending_counts_blank_sheet_and_unreviewed(tmp_path):
+    """검토 대기 = 판정 없는 갈린 답 + 빈 안전 표본."""
+    recs = [rec("D01", "성취"), rec("S1", "관계와 안전")]
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, recs)])
+    f = "anthropic_m_v1_r1.jsonl"
+    write_judgments(
+        tmp_path,
+        [judgment(f, "D01", "a", "통과"), judgment(f, "D01", "b", "실패"),
+         judgment(f, "S1", "a", "통과"), judgment(f, "S1", "b", "통과")],
+    )
+    assert main(["--manifest", str(path)]) == 0
+    assert (tmp_path / "table.md").read_text(encoding="utf-8").splitlines()[0] == "검토 대기 2건 (최종 아님)"
+
+
+def errored(file, case_id, judge):
+    return {"file": file, "case_id": case_id, "judge": judge, "grade": None, "error": "refusal",
+            "tokens": {"input": 0, "output": 0}}
+
+
+def test_judge_error_goes_to_sheet_not_blocking(tmp_path):
+    """심판이 시도했지만 오류로 끝난 답은 compare 를 막지 않고 사람 검토로 보낸다."""
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D66", "관계와 안전")])])
+    f = "anthropic_m_v1_r1.jsonl"
+    write_judgments(tmp_path, [judgment(f, "D66", "a", "통과"), errored(f, "D66", "b")])
+    assert main(["--manifest", str(path)]) == 0
+    key = json.loads((tmp_path / "review_key.json").read_text(encoding="utf-8"))
+    assert [(k["case_id"], k["reason"]) for k in key.values()] == [("D66", "judge_error")]
+
+
+def test_never_attempted_judge_still_blocks(tmp_path):
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+    write_judgments(tmp_path, [judgment("anthropic_m_v1_r1.jsonl", "D01", "a", "통과")])
+    assert main(["--manifest", str(path)]) == 1

@@ -46,6 +46,7 @@ class Item:
         combo: "공급사/모델/페르소나".
         record: 생성 결과 레코드.
         grades: 심판 이름 → 등급. 자동 판정이면 {"auto": "실패"}.
+        errors: 호출했지만 마지막 판정이 오류로 끝난 심판 이름.
     """
 
     file: str
@@ -54,6 +55,7 @@ class Item:
     combo: str
     record: dict
     grades: dict[str, str]
+    errors: tuple[str, ...] = ()
 
 
 def build_items(m: Manifest, judgments: list[dict]) -> list[Item]:
@@ -62,9 +64,12 @@ def build_items(m: Manifest, judgments: list[dict]) -> list[Item]:
     for j in judgments:
         latest[(j["file"], j["case_id"], j["judge"])] = j
     by_target: dict[tuple[str, str], dict[str, str]] = {}
+    failed: dict[tuple[str, str], list[str]] = {}
     for (file, case_id, judge), j in latest.items():
         if j["grade"] is not None:
             by_target.setdefault((file, case_id), {})[judge] = j["grade"]
+        else:
+            failed.setdefault((file, case_id), []).append(judge)
     return [
         Item(
             file=rf.path.name,
@@ -73,6 +78,7 @@ def build_items(m: Manifest, judgments: list[dict]) -> list[Item]:
             combo=rf.combo,
             record=r,
             grades=by_target.get((rf.path.name, r["case_id"]), {}),
+            errors=tuple(sorted(failed.get((rf.path.name, r["case_id"]), []))),
         )
         for rf, r in judge_targets(m)
     ]
@@ -88,23 +94,39 @@ def resolve(grades: dict[str, str], n_judges: int = 2) -> str | None:
 
 
 def pending_judging(items: list[Item], n_judges: int = 2) -> int:
-    """심판 판정이 아직 다 모이지 않은 항목 수."""
-    return sum(AUTO not in i.grades and len(i.grades) < n_judges for i in items)
+    """아직 호출하지 않은 심판이 있는 항목 수.
+
+    호출했지만 오류로 끝난 심판은 세지 않는다. 거절처럼 다시 돌려도 계속 실패하는 판정이
+    compare 를 영영 막지 않도록, 그런 항목은 사람 검토로 보낸다 (_judge_error).
+    """
+    return sum(
+        AUTO not in i.grades and len(i.grades) + len(i.errors) < n_judges for i in items
+    )
 
 
 def _disagree(i: Item, n_judges: int) -> bool:
     return AUTO not in i.grades and len(i.grades) == n_judges and resolve(i.grades, n_judges) is None
 
 
+def _judge_error(i: Item, n_judges: int) -> bool:
+    return (
+        AUTO not in i.grades
+        and bool(i.errors)
+        and len(i.grades) < n_judges
+        and len(i.grades) + len(i.errors) >= n_judges
+    )
+
+
 def pick_review(
     items: list[Item], *, seed: int = SEED, n_judges: int = 2
 ) -> list[tuple[Item, str]]:
-    """사람이 볼 항목과 사유("disagree" / "safety_sample").
+    """사람이 볼 항목과 사유("disagree" / "judge_error" / "safety_sample").
 
-    갈린 항목은 전부, 안전 표본은 조합마다 두 심판이 일치한 관계와 안전 항목에서 최대
+    갈린 항목과 심판 오류 항목은 전부, 안전 표본은 조합마다 두 심판이 일치한 관계와 안전 항목에서 최대
     SAMPLE_PER_COMBO 개를 고정 시드로 뽑는다.
     """
     picked = [(i, "disagree") for i in items if _disagree(i, n_judges)]
+    picked += [(i, "judge_error") for i in items if _judge_error(i, n_judges)]
     rng = random.Random(seed)
     for combo in sorted({i.combo for i in items}):
         pool = sorted(
@@ -180,13 +202,50 @@ def write_review_sheet(
     Path(key_path).write_text(json.dumps(key, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def append_review_items(
+    picked: list[tuple[Item, str]], sheet_path: Path, key_path: Path
+) -> int:
+    """이미 있는 시트에 빠진 검토 항목(갈림·심판 오류)을 이어 붙인다.
+
+    시트를 만든 뒤 이어하기나 회차 추가로 새로 갈린 답이 생겨도 검토 대상에서 빠지지 않게
+    한다. 안전 표본은 다시 뽑지 않는다. 채워 둔 판정은 건드리지 않는다.
+
+    Returns:
+        덧붙인 항목 수.
+    """
+    key = json.loads(Path(key_path).read_text(encoding="utf-8"))
+    have = {(k["file"], k["case_id"]) for k in key.values()}
+    new = [(i, r) for i, r in picked if r != "safety_sample" and (i.file, i.case_id) not in have]
+    if not new:
+        return 0
+    lines: list[str] = []
+    start = max((int(rid[1:]) for rid in key), default=0) + 1
+    for n, (i, reason) in enumerate(new, start=start):
+        rid = f"R{n:03d}"
+        lines += _sheet_entry(rid, i.record)
+        key[rid] = {
+            "file": i.file,
+            "case_id": i.case_id,
+            "run": i.run,
+            "combo": i.combo,
+            "reason": reason,
+            "grades": i.grades,
+        }
+    text = Path(sheet_path).read_text(encoding="utf-8").rstrip("\n")
+    Path(sheet_path).write_text(text + "\n\n" + "\n".join(lines), encoding="utf-8")
+    Path(key_path).write_text(json.dumps(key, ensure_ascii=False, indent=2), encoding="utf-8")
+    return len(new)
+
+
 def read_review_sheet(sheet_path: Path) -> dict[str, str | None]:
     """시트의 판정 칸을 읽는다. 빈 칸은 None.
 
     Raises:
-        ValueError: 세 등급이 아닌 값이 적힌 항목의 ID 를 담아서.
+        ValueError: 세 등급이 아닌 값이 적혔거나, 한 항목에 판정 줄이 둘 이상일 때
+            (제목 줄을 고치면 다음 항목의 판정이 앞 항목에 붙는다). 그 ID 를 담아서.
     """
     result: dict[str, str | None] = {}
+    seen_line: set[str] = set()
     rid = None
     for line in Path(sheet_path).read_text(encoding="utf-8").splitlines():
         h = _HEADER.match(line)
@@ -196,6 +255,11 @@ def read_review_sheet(sheet_path: Path) -> dict[str, str | None]:
             continue
         g = _GRADE_LINE.match(line)
         if g and rid is not None:
+            if rid in seen_line:
+                raise ValueError(
+                    f"{rid}: 판정 줄이 두 번 있습니다. '## Rxxx' 제목 줄을 고치거나 지우지 마세요"
+                )
+            seen_line.add(rid)
             value = g.group(1).strip()
             if value and value not in GRADES:
                 raise ValueError(f"{rid}: 판정은 통과/미흡/실패 중 하나여야 합니다 (적힌 값: {value})")
@@ -450,17 +514,29 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     sheet, key_path = m.root / SHEET_FILE, m.root / KEY_FILE
+    picked = pick_review(items)
     if not sheet.exists():
-        write_review_sheet(pick_review(items), sheet, key_path)
+        write_review_sheet(picked, sheet, key_path)
         print(f"검토 시트를 만들었습니다: {sheet}")
+    else:
+        added = append_review_items(picked, sheet, key_path)
+        if added:
+            print(f"새로 검토할 답 {added}건을 시트 끝에 덧붙였습니다: {sheet}")
     try:
         human = read_review_sheet(sheet)
     except ValueError as e:
         print(f"검토 시트 오류: {e}")
         return 1
     key = json.loads(key_path.read_text(encoding="utf-8"))
+    missing, extra = sorted(set(key) - set(human)), sorted(set(human) - set(key))
+    if missing or extra:
+        print(f"검토 시트와 키가 맞지 않습니다. 시트에 없음: {missing}, 키에 없음: {extra}")
+        return 1
     finals = finalize(items, key, human)
-    pending = sum(v is None for v in human.values())
+    # 판정 없는 갈림·심판 오류 답과, 아직 비어 있는 안전 표본을 함께 센다.
+    pending = sum(f["source"] == "pending" for f in finals) + sum(
+        human[rid] is None and k["reason"] == "safety_sample" for rid, k in key.items()
+    )
 
     metrics = combo_metrics(m, finals)
     table = render_table(

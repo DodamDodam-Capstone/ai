@@ -37,8 +37,12 @@ def test_manifest_rejects_mixed_eval_set(tmp_path):
 
 
 def test_manifest_rejects_duplicate_run(tmp_path):
+    """파일은 다른데 같은 조합의 같은 회차가 두 번이면 거부한다."""
     a = make_run(tmp_path, "m", "v1", 1, RECS)
-    path = write_manifest(tmp_path, [a, {**a}])
+    for ext in (".jsonl", "_meta.json"):
+        src = tmp_path / f"anthropic_m_v1_r1{ext}"
+        (tmp_path / f"copy{ext}").write_bytes(src.read_bytes())
+    path = write_manifest(tmp_path, [a, {"file": "copy.jsonl", "run": 1}])
     with pytest.raises(ValueError, match="회차"):
         load_manifest(path)
 
@@ -86,3 +90,22 @@ def test_targets_use_latest_record_per_case(tmp_path):
     targets = judge_targets(load_manifest(path))
     assert [r["case_id"] for _, r in targets] == ["D01"]
     assert targets[0][1]["error"] is None
+
+
+def test_manifest_rejects_same_file_twice(tmp_path):
+    """같은 결과 파일을 두 회차로 넣으면 채점 비용이 두 번 든다 (최종 리뷰 Important 3)."""
+    a = make_run(tmp_path, "m", "v1", 1, RECS)
+    path = write_manifest(tmp_path, [a, {**a, "run": 2}])
+    with pytest.raises(ValueError, match="두 번"):
+        load_manifest(path)
+
+
+def test_manifest_rejects_same_file_name_in_other_folder(tmp_path):
+    """판정·검토 키가 파일명으로 묶이므로 폴더가 달라도 같은 이름은 거부한다."""
+    sub = tmp_path / "other"
+    sub.mkdir()
+    a = make_run(tmp_path, "m", "v1", 1, RECS)
+    make_run(sub, "m", "v1", 1, RECS)
+    b = {"file": "other/anthropic_m_v1_r1.jsonl", "run": 2}
+    with pytest.raises(ValueError, match="이름"):
+        load_manifest(write_manifest(tmp_path, [a, b]))

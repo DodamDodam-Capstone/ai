@@ -70,18 +70,28 @@ def load_manifest(path: Path) -> Manifest:
 
     Raises:
         ValueError: 메타 없음, 평가셋 sha1 불일치, 같은 페르소나 이름의 문구 불일치,
-            회차가 1보다 작음, (조합, 회차) 중복.
+            회차가 1보다 작음, (조합, 회차) 중복, 같은 파일 또는 같은 파일 이름 중복.
     """
     path = Path(path)
     data = json.loads(path.read_text(encoding="utf-8"))
     root = path.parent
     runs: list[RunFile] = []
     seen: set[tuple[str, int]] = set()
+    seen_paths: set[Path] = set()
+    seen_names: set[str] = set()
     persona_sha: dict[str, str] = {}
     eval_sha: set[str] = set()
     for entry in data["runs"]:
         jsonl = (root / entry["file"]).resolve()
         run = int(entry["run"])
+        if jsonl in seen_paths:
+            # 같은 파일을 두 회차로 넣으면 채점 비용이 두 번 들고 흔들림이 0으로 보인다.
+            raise ValueError(f"같은 결과 파일이 두 번 들어 있습니다: {entry['file']}")
+        if jsonl.name in seen_names:
+            # 판정과 검토 키가 파일명으로 묶이므로 폴더가 달라도 같은 이름은 섞인다.
+            raise ValueError(f"결과 파일 이름이 겹칩니다: {jsonl.name}")
+        seen_paths.add(jsonl)
+        seen_names.add(jsonl.name)
         meta_path = _meta_path(jsonl)
         if not jsonl.is_file() or not meta_path.is_file():
             raise ValueError(f"결과 파일이나 메타 파일이 없습니다: {entry['file']}")
