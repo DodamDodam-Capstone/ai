@@ -54,3 +54,14 @@ def test_v1_drops_preschool_rules(stale):
 )
 def test_v1_carries_210_rules(rule):
     assert rule in PERSONA_V1
+
+
+def test_v1_memory_rule_covers_personalization_sections():
+    """개인화 블록(SCRUM-116)의 [지난 대화]·[아이 메모]도 '주어진 정보'로 쓰게 한다.
+
+    대화 이력만 기준으로 삼으면 P1 에서 개인화 스위치를 켰을 때
+    페르소나가 모델에게 그 섹션을 무시하라고 하는 셈이 된다.
+    """
+    assert "[방금까지 나눈 이야기]에 없는" not in PERSONA_V1
+    assert "[지난 대화]" in PERSONA_V1
+    assert "[아이 메모]" in PERSONA_V1
