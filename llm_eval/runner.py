@@ -329,7 +329,7 @@ def check_resume(
 # ------------------------------------------------------------------ 결과 읽기
 
 
-def _latest(jsonl_path: Path) -> list[dict]:
+def latest_records(jsonl_path: Path) -> list[dict]:
     """사례별 마지막 레코드 (처음 나온 순서 유지)."""
     latest: dict[str, dict] = {}
     if jsonl_path.exists():
@@ -342,7 +342,7 @@ def _latest(jsonl_path: Path) -> list[dict]:
 
 def completed_ids(jsonl_path: Path) -> set[str]:
     """오류 없이 끝난 사례 ID. 이어하기 때 건너뛴다."""
-    return {r["case_id"] for r in _latest(jsonl_path) if r["error"] is None}
+    return {r["case_id"] for r in latest_records(jsonl_path) if r["error"] is None}
 
 
 def _stats(values: list[float]) -> dict:
@@ -366,7 +366,7 @@ def summarize(jsonl_path: Path) -> dict:
         건수, 오류 종류별 건수, 지연(total_ms, ttft_ms) 평균·p50·p95, 토큰·비용 합계,
         단가 확인 여부, 입력 생성 건너뜀 건수, 출력 판정별 건수.
     """
-    recs = _latest(jsonl_path)
+    recs = latest_records(jsonl_path)
     ok = [r for r in recs if r["error"] is None]
     actions = Counter(r["output_screen"]["action"] for r in recs if r["output_screen"])
     return {

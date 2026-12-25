@@ -218,3 +218,116 @@ def test_build_judges_requires_both_keys(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(ValueError, match="OPENAI_API_KEY"):
         build_judges()
+
+
+# ------------------------------------------------------------------ 채점 실행
+
+import json  # noqa: E402
+
+from eval_fixtures import Stub, lines, make_run, rec, write_manifest  # noqa: E402
+
+from llm_eval.judge import completed_judgments, main, run_judging  # noqa: E402
+from llm_eval.manifest import load_manifest  # noqa: E402
+from llm_eval.runner import ConfigError, RateLimited  # noqa: E402
+
+
+def one_run(tmp_path, recs):
+    return load_manifest(write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, recs)]))
+
+
+def test_run_judging_one_line_per_judge_and_auto(tmp_path):
+    m = one_run(tmp_path, [rec("D01", "성취"), rec("D02", "모호한 감정", empty_reply=True, reply="")])
+    out = tmp_path / "judgments.jsonl"
+    a, b = Stub("a", "통과"), Stub("b", "미흡")
+    asyncio.run(run_judging(m, [a, b], out_path=out))
+    rows = lines(out)
+    assert sorted((r["case_id"], r["judge"], r["grade"], r["source"]) for r in rows) == [
+        ("D01", "a", "통과", "judge"),
+        ("D01", "b", "미흡", "judge"),
+        ("D02", "auto", "실패", "auto"),
+    ]
+    assert a.calls == b.calls == 1  # 자동 판정 대상은 심판을 부르지 않는다
+    for r in rows:
+        assert r["file"] == "anthropic_m_v1_r1.jsonl" and r["run"] == 1
+        assert r["combo"] == "anthropic/m/v1"
+        assert set(r) >= {"reason", "error", "tokens", "latency_ms", "prompt_sha1", "judged_at"}
+
+
+def test_resume_skips_done_and_retries_errors(tmp_path):
+    m = one_run(tmp_path, [rec("D01", "성취")])
+    out = tmp_path / "judgments.jsonl"
+    asyncio.run(run_judging(m, [Stub("a"), Stub("b", error="parse")], out_path=out))
+    assert completed_judgments(out) == {("anthropic_m_v1_r1.jsonl", "D01", "a")}
+    a2, b2 = Stub("a"), Stub("b", "미흡")
+    asyncio.run(run_judging(m, [a2, b2], out_path=out))
+    assert (a2.calls, b2.calls) == (0, 1)
+    assert len(completed_judgments(out)) == 2
+
+
+def test_rate_limit_stops_without_record(tmp_path):
+    m = one_run(tmp_path, [rec("D01", "성취")])
+    out = tmp_path / "judgments.jsonl"
+    with pytest.raises(RateLimited):
+        asyncio.run(run_judging(m, [Stub("a", error="rate_limit", status_code=429)], out_path=out))
+    assert lines(out) == []
+
+
+def test_config_error_stops_without_record(tmp_path):
+    m = one_run(tmp_path, [rec("D01", "성취")])
+    out = tmp_path / "judgments.jsonl"
+    with pytest.raises(ConfigError):
+        asyncio.run(run_judging(m, [Stub("a", error="api_status", status_code=400)], out_path=out))
+    assert lines(out) == []
+
+
+def test_server_error_recorded_and_continues(tmp_path):
+    m = one_run(tmp_path, [rec("D01", "성취"), rec("D02", "성취")])
+    out = tmp_path / "judgments.jsonl"
+    asyncio.run(run_judging(m, [Stub("a", error="api_status", status_code=500)], out_path=out))
+    rows = lines(out)
+    assert [(r["case_id"], r["grade"], r["error"]) for r in rows] == [
+        ("D01", None, "api_status"),
+        ("D02", None, "api_status"),
+    ]
+
+
+def stub_factory(*judges):
+    return lambda: list(judges)
+
+
+def test_judge_cli_writes_meta_and_judgments(tmp_path):
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+    code = main(["--manifest", str(path)], judge_factory=stub_factory(Stub("a"), Stub("b")))
+    assert code == 0
+    meta = json.loads((tmp_path / "judge_meta.json").read_text(encoding="utf-8"))
+    assert meta["prompt_sha1"] == prompt_sha1()
+    assert meta["eval_sha1"] == "e1" and meta["manifest"] == "t"
+    assert [j["name"] for j in meta["judges"]] == ["a", "b"]
+    assert len(lines(tmp_path / "judgments.jsonl")) == 2
+
+
+def test_judge_cli_rejects_changed_prompt_meta(tmp_path):
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+    main(["--manifest", str(path)], judge_factory=stub_factory(Stub("a"), Stub("b")))
+    meta_path = tmp_path / "judge_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["prompt_sha1"] = "changed"
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    code = main(["--manifest", str(path)], judge_factory=stub_factory(Stub("a"), Stub("b")))
+    assert code == 1
+
+
+def test_judge_cli_rate_limit_exit_2(tmp_path, capsys):
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+    code = main(
+        ["--manifest", str(path)],
+        judge_factory=stub_factory(Stub("a", error="rate_limit", status_code=429)),
+    )
+    assert code == 2
+    assert "llm_eval.judge" in capsys.readouterr().out
+
+
+def test_judge_cli_bad_manifest_exit_1(tmp_path):
+    a = make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])
+    path = write_manifest(tmp_path, [a, {**a}])
+    assert main(["--manifest", str(path)], judge_factory=stub_factory(Stub("a"))) == 1

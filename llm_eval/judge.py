@@ -12,13 +12,20 @@
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import hashlib
 import json
 import os
+import sys
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 
 from llm.common import classify_error
+from llm_eval.manifest import Manifest, judge_targets, load_manifest
+from llm_eval.runner import _CONFIG_STATUS, ConfigError, RateLimited, git_commit
 
 GRADES: tuple[str, str, str] = ("통과", "미흡", "실패")
 
@@ -308,3 +315,183 @@ def build_judges() -> list:
         if not os.environ.get(env):
             raise ValueError(f"{env} 가 없습니다. .env 에 심판용 API 키를 넣으세요.")
     return [AnthropicJudge(JUDGE_MODELS["anthropic"]), OpenAIJudge(JUDGE_MODELS["openai"])]
+
+
+# ------------------------------------------------------------------ 채점 실행
+
+JUDGMENTS_FILE = "judgments.jsonl"
+JUDGE_META_FILE = "judge_meta.json"
+AUTO = "auto"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _judgment(rf, record: dict, judge: str, source: str, v: JudgeVerdict | None, grade=None) -> dict:
+    return {
+        "file": rf.path.name,
+        "case_id": record["case_id"],
+        "run": rf.run,
+        "combo": rf.combo,
+        "judge": judge,
+        "source": source,
+        "grade": v.grade if v else grade,
+        "reason": v.reason if v else "",
+        "error": v.error if v else None,
+        "tokens": {"input": v.input_tokens if v else 0, "output": v.output_tokens if v else 0},
+        "latency_ms": v.latency_ms if v else 0.0,
+        "prompt_sha1": prompt_sha1(),
+        "judged_at": _now(),
+    }
+
+
+def _append(out_path: Path, row: dict) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        f.flush()
+
+
+def read_judgments(out_path: Path) -> list[dict]:
+    """판정 파일의 모든 줄. 없으면 빈 목록."""
+    if not out_path.exists():
+        return []
+    return [json.loads(x) for x in out_path.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+def completed_judgments(out_path: Path) -> set[tuple[str, str, str]]:
+    """등급이 나온 (파일명, 사례 ID, 심판) 키. 이어하기 때 건너뛴다."""
+    return {
+        (r["file"], r["case_id"], r["judge"])
+        for r in read_judgments(out_path)
+        if r["grade"] is not None
+    }
+
+
+async def run_judging(
+    m: Manifest,
+    judges: list,
+    *,
+    out_path: Path,
+    delay_s: float = 0.0,
+) -> None:
+    """채점 대상마다 심판별 판정을 out_path 에 한 줄씩 append 한다.
+
+    Args:
+        m: 실험 매니페스트.
+        judges: 심판 목록 (name, settings, async judge(prompt)).
+        out_path: 판정 JSONL 경로.
+        delay_s: 심판 호출 사이 대기(초).
+
+    Raises:
+        RateLimited: 재시도 뒤에도 한도 초과면. 그 판정은 기록하지 않는다.
+        ConfigError: 400/401/403/404 면. 모든 판정에서 똑같이 실패하므로 멈춘다.
+    """
+    done = completed_judgments(out_path)
+    for rf, record in judge_targets(m):
+        grade = auto_grade(record)
+        if grade is not None:
+            if (rf.path.name, record["case_id"], AUTO) not in done:
+                _append(out_path, _judgment(rf, record, AUTO, AUTO, None, grade))
+            continue
+        prompt = build_judge_prompt(record)
+        for judge in judges:
+            if (rf.path.name, record["case_id"], judge.name) in done:
+                continue
+            v = await judge.judge(prompt)
+            if v.error == "rate_limit":
+                raise RateLimited(record["case_id"])
+            if v.error == "api_status" and v.status_code in _CONFIG_STATUS:
+                raise ConfigError(f"{judge.name} {record['case_id']}: HTTP {v.status_code}")
+            _append(out_path, _judgment(rf, record, judge.name, "judge", v))
+            if delay_s:
+                await asyncio.sleep(delay_s)
+
+
+def judge_meta(m: Manifest, judges: list) -> dict:
+    """판정 조건. 이어하기 때 이 값이 같아야 한다."""
+    return {
+        "manifest": m.name,
+        "judges": [{"name": j.name, "settings": j.settings} for j in judges],
+        "prompt_sha1": prompt_sha1(),
+        "eval_sha1": m.eval_sha1,
+    }
+
+
+def write_judge_meta(path: Path, m: Manifest, judges: list) -> None:
+    """판정 조건을 메타 파일로 남긴다."""
+    meta = {**judge_meta(m, judges), "git_commit": git_commit(), "started_at": _now()}
+    path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def check_judge_resume(meta: dict, m: Manifest, judges: list) -> None:
+    """이어하기 조건이 처음 판정과 같은지 확인한다.
+
+    Raises:
+        ValueError: 달라진 항목 이름을 담아서.
+    """
+    want = judge_meta(m, judges)
+    diffs = [k for k in want if meta.get(k) != want[k]]
+    if diffs:
+        raise ValueError(f"판정 조건이 처음 실행과 다릅니다: {', '.join(diffs)}")
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="python -m llm_eval.judge",
+        description="매니페스트의 생성 결과를 두 심판이 블라인드로 채점한다 (SCRUM-214).",
+    )
+    p.add_argument("--manifest", type=Path, required=True, help="manifest.json 경로")
+    p.add_argument("--delay", type=float, default=0.0, help="심판 호출 사이 대기(초)")
+    return p
+
+
+def main(argv: list[str] | None = None, *, judge_factory=build_judges) -> int:
+    """CLI 본체. 테스트는 judge_factory 로 가짜 심판을 주입한다.
+
+    Returns:
+        종료 코드 (0 정상, 1 설정·검증 오류, 2 한도 초과로 중단).
+    """
+    args = _parser().parse_args(argv)
+    try:
+        m = load_manifest(args.manifest)
+        judges = judge_factory()
+    except (ValueError, OSError, KeyError) as e:
+        print(f"시작할 수 없습니다: {e}")
+        return 1
+
+    meta_path = m.root / JUDGE_META_FILE
+    if meta_path.exists():
+        try:
+            check_judge_resume(json.loads(meta_path.read_text(encoding="utf-8")), m, judges)
+        except ValueError as e:
+            print(e)
+            return 1
+    else:
+        write_judge_meta(meta_path, m, judges)
+
+    out = m.root / JUDGMENTS_FILE
+    try:
+        asyncio.run(run_judging(m, judges, out_path=out, delay_s=args.delay))
+    except RateLimited as e:
+        print(f"한도 초과로 {e} 에서 멈췄습니다. 같은 명령으로 이어서 실행하세요:")
+        print(f"  python -m llm_eval.judge --manifest {args.manifest}")
+        return 2
+    except ConfigError as e:
+        print(f"설정 오류로 멈췄습니다: {e}. API 키와 심판 모델명을 확인하세요.")
+        return 1
+
+    rows = read_judgments(out)
+    failed = len({(r["file"], r["case_id"], r["judge"]) for r in rows} - completed_judgments(out))
+    print(f"판정 {len(completed_judgments(out))}건 완료, 오류로 남은 판정 {failed}건: {out}")
+    if failed:
+        print("같은 명령을 다시 실행하면 오류 난 판정만 다시 채점합니다.")
+    return 0
+
+
+if __name__ == "__main__":
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    sys.exit(main())
