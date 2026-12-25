@@ -26,6 +26,10 @@ PRICING: dict[str, tuple[float, float]] = {
     "gemini-2.5-flash-lite": (0.10, 0.40),
     "gemini-3.1-flash-lite": (0.125, 0.750),
     "gemini-3.5-flash-lite": (0.30, 2.50),
+    # SCRUM-214 비교 후보. 2026-12-25 확인 (Anthropic 모델 표, OpenAI 가격 페이지).
+    # gpt-5.4-mini 가 표에서 출력 단가가 가장 비싸므로 _FALLBACK_PRICE 도 이 값이 된다.
+    "claude-haiku-5-5": (0.10, 0.50),
+    "gpt-5.4-mini": (0.75, 4.50),
 }
 
 # 모르는 모델을 0원으로 치면 비용이 0으로 보여서 아무도 눈치채지 못한다.
