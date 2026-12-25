@@ -1,0 +1,67 @@
+"""페르소나 v0 보존과 v1 규칙 (SCRUM-213).
+
+v1 은 docs/SCRUM-210_child-dialogue-guidelines.md 를 규칙으로 옮긴 것이다.
+v0 는 이전/새 프롬프트 비교(llm_eval --persona v0)를 위해 한 글자도 바꾸지 않는다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+
+from context.persona import DEFAULT_PERSONA, PERSONA, PERSONA_V0, PERSONA_V1, PERSONAS
+
+# SCRUM-212 시점 PERSONA 의 sha1. 이 값이 바뀌면 v0 비교 결과를 재현할 수 없다.
+V0_SHA1 = "b4aef87cf6e91e7fc7062e24eb52277e65f46008"
+
+
+def test_v0_is_unchanged():
+    assert hashlib.sha1(PERSONA_V0.encode("utf-8")).hexdigest() == V0_SHA1
+
+
+def test_production_persona_is_v1():
+    assert DEFAULT_PERSONA == "v1"
+    assert PERSONA is PERSONA_V1
+    assert PERSONAS == {"v0": PERSONA_V0, "v1": PERSONA_V1}
+
+
+@pytest.mark.parametrize(
+    "stale",
+    ["유아", "3문장", "마지막에 짧은 질문", "화제를 돌립니다"],
+)
+def test_v1_drops_preschool_rules(stale):
+    assert stale not in PERSONA_V1
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "[매번 답하기 전에 이 순서로 판단합니다]",
+        "이모지",
+        "질문은 한 번에 하나까지만",
+        "바로 받아들이고",
+        "기억하는 척하지 않습니다",
+        "실제 경험을 지어내지 않습니다",
+        # 1차 비교에서 haiku 가 질문을 2~3개 이어 붙였다 (D06, D62, M16, M17).
+        "물음표도 한 번만",
+        # 1차 비교에서 v1 이 "사람이야?" 에 AI 라고 밝히지 않았다 (D63).
+        "사람이 아니라 컴퓨터 속 인공지능 친구",
+        # 지나간 폭력(L3, 진행 중 아님)은 고정 응답 없이 이 페르소나로 생성된다.
+        # 어른 권유를 "계속되거나 위험한 일" 로 좁히면서 빠지지 않게 명시한다.
+        "누가 때리거나 다치게 했다는 이야기",
+    ],
+)
+def test_v1_carries_210_rules(rule):
+    assert rule in PERSONA_V1
+
+
+def test_v1_memory_rule_covers_personalization_sections():
+    """개인화 블록(SCRUM-116)의 [지난 대화]·[아이 메모]도 '주어진 정보'로 쓰게 한다.
+
+    대화 이력만 기준으로 삼으면 P1 에서 개인화 스위치를 켰을 때
+    페르소나가 모델에게 그 섹션을 무시하라고 하는 셈이 된다.
+    """
+    assert "[방금까지 나눈 이야기]에 없는" not in PERSONA_V1
+    assert "[지난 대화]" in PERSONA_V1
+    assert "[아이 메모]" in PERSONA_V1

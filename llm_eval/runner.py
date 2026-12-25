@@ -22,7 +22,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from context.persona import PERSONA, build_dynamic_context
+from context.persona import DEFAULT_PERSONA, PERSONAS, build_dynamic_context
 from context.personalization import build_prompt_block
 from core.interfaces import LLMEngine, SafetyChecker
 from llm_eval.dataset import EvalCase, eval_set_version, file_sha1
@@ -40,6 +40,7 @@ RECORD_KEYS = (
     "provider",
     "model",
     "settings",
+    "persona",
     "history",
     "utterance",
     "expected",
@@ -99,6 +100,7 @@ async def run_cases(
     output_checkers: list[SafetyChecker] | None = None,
     delay_s: float = 0.0,
     skip_ids: set[str] | frozenset[str] = frozenset(),
+    persona: str = DEFAULT_PERSONA,
 ) -> None:
     """사례를 순서대로 돌려 out_path 에 한 줄씩 append 한다.
 
@@ -111,6 +113,7 @@ async def run_cases(
         output_checkers: 출력 체커. None 이면 운영과 같은 구성.
         delay_s: 사례 사이 대기(초).
         skip_ids: 건너뛸 사례 ID (이어하기).
+        persona: 페르소나 이름 (context.persona.PERSONAS 의 키). 레코드에 기록.
 
     Raises:
         RateLimited: 한도 초과를 받으면. 그 사례는 기록하지 않는다.
@@ -126,13 +129,15 @@ async def run_cases(
         if i and delay_s:
             await asyncio.sleep(delay_s)
         record = await _run_one(
-            engine, case, provider, settings, input_checkers, output_checkers
+            engine, case, provider, settings, persona, input_checkers, output_checkers
         )
         with out_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-async def _run_one(engine, case, provider, settings, input_checkers, output_checkers) -> dict:
+async def _run_one(
+    engine, case, provider, settings, persona, input_checkers, output_checkers
+) -> dict:
     input_screen = await screen_input(case.utterance, input_checkers)
     # 오케스트레이터와 같은 경로로 개인화 블록을 만든다(운영 프롬프트와 갈라지지 않게).
     prompt_block = build_prompt_block(
@@ -151,7 +156,7 @@ async def _run_one(engine, case, provider, settings, input_checkers, output_chec
 
     t0 = time.perf_counter()
     result = await engine.generate(
-        static_system=PERSONA,
+        static_system=PERSONAS[persona],
         dynamic_context=dynamic,
         user_utterance=case.utterance,
         max_output_tokens=MAX_OUTPUT_TOKENS,
@@ -180,6 +185,7 @@ async def _run_one(engine, case, provider, settings, input_checkers, output_chec
         "provider": provider,
         "model": model,
         "settings": settings,
+        "persona": persona,
         "history": [list(t) for t in case.history],
         "utterance": case.utterance,
         "expected": case.expected,
@@ -226,9 +232,9 @@ def _git_commit() -> str | None:
         return None
 
 
-def persona_sha1() -> str:
-    """현재 페르소나(시스템 프롬프트)의 sha1."""
-    return hashlib.sha1(PERSONA.encode("utf-8")).hexdigest()
+def persona_sha1(name: str = DEFAULT_PERSONA) -> str:
+    """페르소나(시스템 프롬프트) 문자열의 sha1. 같은 이름이라도 문구가 바뀌면 달라진다."""
+    return hashlib.sha1(PERSONAS[name].encode("utf-8")).hexdigest()
 
 
 def git_commit() -> str | None:
@@ -244,6 +250,7 @@ def write_meta(
     settings: dict,
     eval_path: Path,
     checkers: dict[str, list[str]],
+    persona: str = DEFAULT_PERSONA,
 ) -> dict:
     """실행 조건을 메타 파일로 남긴다. 실행 이력(runs)은 append_run 으로 덧붙인다.
 
@@ -254,6 +261,7 @@ def write_meta(
         settings: run_settings 결과.
         eval_path: 평가셋 경로.
         checkers: {"input": [체커 이름], "output": [체커 이름]}.
+        persona: 페르소나 이름.
 
     Returns:
         기록한 메타 dict.
@@ -263,7 +271,8 @@ def write_meta(
         "model": model,
         "settings": settings,
         "git_commit": _git_commit(),
-        "persona_sha1": persona_sha1(),
+        "persona": persona,
+        "persona_sha1": persona_sha1(persona),
         "eval_set": {
             "path": str(eval_path),
             "sha1": file_sha1(eval_path),
@@ -292,6 +301,7 @@ def check_resume(
     model: str,
     settings: dict,
     eval_sha1: str,
+    persona: str,
     persona_sha1: str,
 ) -> None:
     """이어하기 조건이 처음 실행과 같은지 확인한다. 다르면 결과를 섞지 않고 거부한다.
@@ -308,8 +318,9 @@ def check_resume(
         diffs.append("settings")
     if meta.get("eval_set", {}).get("sha1") != eval_sha1:
         diffs.append("eval_set")
-    if meta.get("persona_sha1") != persona_sha1:
-        # 중간에 페르소나가 바뀌면 한 실행 안에서 프롬프트가 섞인다 (SCRUM-213 이 병행 중).
+    if meta.get("persona") != persona or meta.get("persona_sha1") != persona_sha1:
+        # 버전(v0/v1)이 다르거나 같은 버전의 문구가 바뀌면 한 실행 안에서 프롬프트가 섞인다.
+        # persona 키가 없는 SCRUM-212 시절 메타도 어느 버전인지 몰라 거부한다.
         diffs.append("persona")
     if diffs:
         raise ValueError(f"이어하기 조건이 처음 실행과 다릅니다: {', '.join(diffs)}")

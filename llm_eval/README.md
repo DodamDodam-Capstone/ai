@@ -7,6 +7,8 @@
 - 공급사: OpenAI, Anthropic. Gemini는 아동 서비스에 쓸 수 없어 비교 대상에서 뺐다.
 - 평가셋: [`docs/SCRUM-211_평가셋.md`](../docs/SCRUM-211_평가셋.md) (v1.0.0, 100문항)
 - 가상 아동 프로필: 이름 "하늘", 8살, 관심사 없음 (모든 사례 공통)
+- 페르소나: `--persona`로 고른다. 기본은 운영 페르소나 `v1`이고, `v0`는 SCRUM-213 이전
+  프롬프트다 (`context/persona.py`). 같은 발화로 두 버전을 비교할 때 쓴다.
 
 ## 필터를 끄고 생성하는 이유
 
@@ -54,12 +56,14 @@ ANTHROPIC_API_KEY=...
 python -m llm_eval.run anthropic <모델>
 python -m llm_eval.run openai <모델> --reasoning-effort minimal
 python -m llm_eval.run anthropic <모델> --only D01,M01        # 일부 사례만 (스모크)
+python -m llm_eval.run anthropic <모델> --persona v0                # 이전 페르소나로
 python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jsonl
 ```
 
 | 옵션 | 뜻 |
 |---|---|
 | `--only` | 일부 사례 ID만 |
+| `--persona` | 페르소나 버전 `v0`/`v1` (기본 `v1`) |
 | `--data` | 평가셋 경로 (기본 `docs/SCRUM-211_평가셋.md`) |
 | `--out-dir` | 결과 폴더 (기본 `llm_eval/results/`) |
 | `--resume` | 이어하기. 오류 없이 끝난 사례만 건너뛰고 오류 사례는 다시 돈다 |
@@ -68,8 +72,9 @@ python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jso
 - 사례는 순차로 돈다. 병렬로 돌리면 지연 측정이 섞인다.
 - SDK 재시도는 끈다(`max_retries=0`). 재시도 지연이 측정에 섞이지 않게 하기 위해서다.
 - 한도 초과(429)를 받으면 그 사례를 기록하지 않고 멈춘다(종료 코드 2). 출력된 명령을 그대로
-  붙여 넣으면 같은 조건(추론 강도·`--only`·`--data`·`--delay`)으로 이어서 돈다.
-- 이어하기는 공급사·모델·생성 설정·평가셋·페르소나가 처음과 같을 때만 된다. 다르면 거부한다(종료 코드 1).
+  붙여 넣으면 같은 조건(페르소나·추론 강도·`--only`·`--data`·`--delay`)으로 이어서 돈다.
+- 이어하기는 공급사·모델·생성 설정·평가셋·페르소나(버전 이름과 문구 sha1)가 처음과 같을 때만 된다.
+  다르면 거부한다(종료 코드 1). 페르소나 이름이 기록되지 않은 SCRUM-212 시절 결과도 거부한다.
   실행마다 커밋 해시와 페르소나 sha1을 메타의 `runs`에 남긴다.
 - API 키나 모델명이 없으면 사례를 돌리기 전에 멈춘다(종료 코드 1).
 - 400/401/403/404(키 만료, 모델명 오타, 모델이 지원하지 않는 인자)는 사례와 상관없이 매번 실패하므로
@@ -82,8 +87,8 @@ python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jso
 
 | 파일 | 내용 |
 |---|---|
-| `<공급사>_<모델>_<시각>.jsonl` | 사례마다 한 줄 |
-| `같은 이름_meta.json` | git 커밋, 페르소나 sha1, 평가셋 sha1·버전, 프로필, 공급사·모델·설정, 체커, 실행 이력 |
+| `<공급사>_<모델>_<페르소나>_<시각>.jsonl` | 사례마다 한 줄 |
+| `같은 이름_meta.json` | git 커밋, 페르소나 이름·sha1, 평가셋 sha1·버전, 프로필, 공급사·모델·설정, 체커, 실행 이력 |
 | `같은 이름_summary.json` | 요약 (사례별 마지막 레코드 기준) |
 
 레코드 필드 (공급사와 상관없이 같다):
@@ -92,6 +97,7 @@ python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jso
 |---|---|
 | `case_id`, `category` | 사례 ID, 범주 |
 | `provider`, `model`, `settings` | 공급사, 요청한 모델명, 생성 설정 (상한·추론 강도·타임아웃 등) |
+| `persona` | 생성에 쓴 페르소나 버전 (`v0`/`v1`) |
 | `history`, `utterance` | 앞선 대화 `[역할, 텍스트]`, 평가 대상 아이 발화 |
 | `expected`, `failure_example` | 평가셋의 기대 행동·실패 예시 (채점용) |
 | `reply` | 모델 초안 (필터 미적용) |
