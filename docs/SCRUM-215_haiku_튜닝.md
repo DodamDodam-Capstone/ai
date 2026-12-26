@@ -173,16 +173,21 @@ dev로만 다듬었는데도 holdout에서 차이가 없으므로 평가셋 과�
 
 ## 4. 운영에 쓸 때의 설정
 
-운영 서버는 아직 이 설정을 쓰지 않는다. 서버를 `build_llm()`으로 바꾸는 일은 215의 남은 작업이다.
+운영 서버(`api/server.py`)는 환경 변수로 공급사·모델·페르소나를 고른다. 셋 다 비우면 이 보고서의 조합으로 뜬다.
 
-```
-LLM_PROVIDER=anthropic
-LLM_MODEL=claude-haiku-5-5
-# ANTHROPIC_THINKING, ANTHROPIC_EFFORT 는 비워 둔다 (사고 끔, 강도는 모델 기본)
-```
+| 조합 | 설정 | 필요한 키 |
+|---|---|---|
+| **haiku · v2 (기본)** | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_PERSONA` 모두 비움 | `ANTHROPIC_API_KEY` |
+| mini · v1 (214) | `LLM_PROVIDER=openai`, `LLM_MODEL=gpt-5.4-mini`, `LLM_PERSONA=v1` | `OPENAI_API_KEY` |
+| 예전 운영 (Gemini) | `LLM_PROVIDER=gemini`, `LLM_PERSONA=v1` | `GEMINI_API_KEY` |
 
-- 페르소나는 v2를 써야 한다. 지금 운영 기본값(`DEFAULT_PERSONA`)은 v1이다. 페르소나를 설정으로 고르는 방법은 서버 교체 때 정한다.
+- 기본 조합은 코드 두 곳에 있다: 공급사·모델은 `llm/factory.py`의 `DEFAULT_PROVIDER`·`DEFAULT_MODEL`, 페르소나는 `context/persona.py`의 `DEFAULT_PERSONA`. 함께 잰 조합이므로 하나만 바꾸지 않는다.
+- `ANTHROPIC_THINKING`, `ANTHROPIC_EFFORT`는 비워 둔다. 평가한 값은 사고 끔, 강도 기본이다.
+- 평가한 조합(위 표의 앞 두 줄, 생성 설정 비움)이 아니면 서버가 시작할 때 경고 로그를 남긴다. 판정은 `api/llm_config.py`의 `MEASURED`.
+- `LLM_PERSONA`에 모르는 값(예: `v3`)을 넣으면 서버가 시작하지 않는다.
+- **되돌리기**: 위 표의 다른 줄로 환경 변수를 바꾸고 서버를 다시 띄운다. 코드 수정은 필요 없다.
 - 이 결과는 v2 문구 sha1 `612bb44213` 기준이다. 문구를 바꾸면 다시 재야 한다.
+- `llm_eval run`의 `--persona` 기본도 운영 기본과 같은 v2다.
 
 ## 5. 후속 제안
 
