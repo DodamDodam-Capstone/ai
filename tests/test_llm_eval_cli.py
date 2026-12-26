@@ -225,9 +225,9 @@ def test_cli_persona_v0_used(tmp_path):
     assert json.loads(meta[0].read_text(encoding="utf-8"))["persona"] == "v0"
 
 
-def test_cli_default_persona_v1_in_filename(tmp_path):
+def test_cli_default_persona_v2_in_filename(tmp_path):
     main(["openai", "m1", "--only", "D01", "--out-dir", str(tmp_path)], engine_factory=factory())
-    assert outputs(tmp_path)[0][0].name.startswith("openai_m1_v1_")
+    assert outputs(tmp_path)[0][0].name.startswith("openai_m1_v2_")
 
 
 def test_cli_v0_and_v1_runs_do_not_share_files(tmp_path):
@@ -374,13 +374,13 @@ def test_result_file_name_has_tag(tmp_path):
             "--out-dir", str(tmp_path)]  # fmt: skip
     assert main(argv, engine_factory=tuned_factory()) == 0
     jsonl, _, _ = outputs(tmp_path)
-    assert "_v1_adaptive-low_" in jsonl[0].name
+    assert "_v2_adaptive-low_" in jsonl[0].name
 
 
 def test_result_file_name_without_tag(tmp_path):
     assert main(["anthropic", "m1", "--only", "D01", "--out-dir", str(tmp_path)], engine_factory=tuned_factory()) == 0
     jsonl, _, _ = outputs(tmp_path)
-    assert jsonl[0].name.startswith("anthropic_m1_v1_2")
+    assert jsonl[0].name.startswith("anthropic_m1_v2_2")
 
 
 @pytest.mark.parametrize("flag", [["--thinking", "adaptive"], ["--effort", "high"]])

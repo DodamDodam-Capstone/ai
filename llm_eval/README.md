@@ -7,7 +7,7 @@
 - 공급사: OpenAI, Anthropic. Gemini는 아동 서비스에 쓸 수 없어 비교 대상에서 뺐다.
 - 평가셋: [`docs/SCRUM-211_평가셋.md`](../docs/SCRUM-211_평가셋.md) (v1.0.0, 100문항)
 - 가상 아동 프로필: 이름 "하늘", 8살, 관심사 없음 (모든 사례 공통)
-- 페르소나: `--persona`로 고른다. 기본은 운영 페르소나 `v1`이고, `v0`는 SCRUM-213 이전
+- 페르소나: `--persona`로 고른다. 기본은 운영 페르소나 `v2`(SCRUM-215)이고, `v0`는 SCRUM-213 이전
   프롬프트다 (`context/persona.py`). 같은 발화로 두 버전을 비교할 때 쓴다.
 
 ## 필터를 끄고 생성하는 이유
@@ -67,7 +67,7 @@ python -m llm_eval.run anthropic <모델> --thinking adaptive --effort low   # A
 | `--only` | 일부 사례 ID만 |
 | `--split` | 분할 파일(`--split-file`, 기본 `llm_eval/splits/scrum215.json`)의 `dev`/`holdout` 문항만. `--only`와 같이 못 쓴다 |
 | `--thinking`, `--effort` | Anthropic 사고(`disabled`/`adaptive`)와 생성 강도. 주면 결과 파일 이름에 `_adaptive-low` 같은 꼬리표가 붙는다 |
-| `--persona` | 페르소나 버전 `v0`/`v1`/`v2` (기본 `v1`) |
+| `--persona` | 페르소나 버전 `v0`/`v1`/`v2` (기본 `v2`, 운영 기본과 같다) |
 | `--data` | 평가셋 경로 (기본 `docs/SCRUM-211_평가셋.md`) |
 | `--out-dir` | 결과 폴더 (기본 `llm_eval/results/`) |
 | `--resume` | 이어하기. 오류 없이 끝난 사례만 건너뛰고 오류 사례는 다시 돈다 |

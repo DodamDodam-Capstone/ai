@@ -9,9 +9,15 @@
 버전 (SCRUM-213):
 - v0: 4~7세 시절 규칙(유아 낱말, 3문장, 마지막 질문). 이전/새 프롬프트 비교용으로
   한 글자도 바꾸지 않고 보존한다 (tests/test_persona.py 가 sha1 로 확인).
-- v1: docs/SCRUM-210_child-dialogue-guidelines.md 를 규칙으로 옮긴 운영 페르소나.
+- v1: docs/SCRUM-210_child-dialogue-guidelines.md 를 규칙으로 옮긴 페르소나. mini 와 함께 쟀다 (SCRUM-214).
+- v2: v1 규칙 위에 haiku 용 답의 모양·상황별 대응을 더한 운영 기본 페르소나 (SCRUM-215).
+
+운영 서버는 LLM_PERSONA 환경변수로 고른다 (resolve_persona). 비우면 DEFAULT_PERSONA.
+기본값은 llm.factory 의 운영 기본 공급사·모델과 함께 잰 조합이므로 하나만 바꾸지 말 것.
 문자열이 바뀌면 llm_eval 이어하기는 persona_sha1 이 달라 거부한다. 새 실행으로 돌릴 것.
 """
+
+import os
 
 # 캐릭터 이름 '도담' 확정. 변경 시 build_dynamic_context 의 speaker 라벨과
 # safety.checkers 의 고정 응답 문구도 함께 맞출 것.
@@ -176,9 +182,31 @@ PERSONA_V2 = """당신은 '도담'이라는 이름의 캐릭터입니다.
 """
 
 PERSONAS = {"v0": PERSONA_V0, "v1": PERSONA_V1, "v2": PERSONA_V2}
-DEFAULT_PERSONA = "v1"
-# 운영 경로(core/orchestrator.py)가 쓰는 페르소나.
+DEFAULT_PERSONA = "v2"
+PERSONA_ENV = "LLM_PERSONA"
+# 운영 기본 페르소나. 서버는 LLM_PERSONA 로 바꿀 수 있다 (api/llm_config.py).
 PERSONA = PERSONAS[DEFAULT_PERSONA]
+
+
+def resolve_persona(name: str | None = None) -> str:
+    """쓸 페르소나 이름을 정한다.
+
+    Args:
+        name: 페르소나 이름. None 이나 빈 문자열이면 LLM_PERSONA, 그것도 비면 DEFAULT_PERSONA.
+
+    Returns:
+        PERSONAS 의 키.
+
+    Raises:
+        ValueError: 모르는 이름. 오타로 다른 페르소나가 조용히 쓰이지 않도록 멈춘다.
+    """
+    # 빈 문자열 환경변수는 없는 것으로 본다 (llm.factory 와 같은 규칙).
+    chosen = name or os.environ.get(PERSONA_ENV) or DEFAULT_PERSONA
+    if chosen not in PERSONAS:
+        raise ValueError(
+            f"모르는 페르소나입니다: {chosen} (가능: {', '.join(sorted(PERSONAS))})"
+        )
+    return chosen
 
 
 def build_dynamic_context(

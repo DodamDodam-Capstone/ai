@@ -11,7 +11,7 @@
                         --only 와 같이 쓸 수 없다
   --thinking X          Anthropic 사고 (disabled / adaptive). 없으면 어댑터 기본(끔)
   --effort X            Anthropic 생성 강도 (low ~ max). 없으면 보내지 않는다
-  --persona v0|v1       페르소나 버전 (기본 v1, v0 는 SCRUM-213 이전 프롬프트)
+  --persona v0|v1|v2    페르소나 버전 (기본 v2 = 운영 기본, v0 는 SCRUM-213 이전 프롬프트)
   --data <경로>         평가셋 (기본 docs/SCRUM-211_평가셋.md)
   --out-dir <경로>      결과 폴더 (기본 llm_eval/results/, git 에 올리지 않음)
   --resume <결과.jsonl> 중단된 실행을 이어서 한다 (오류 사례는 다시 돈다)

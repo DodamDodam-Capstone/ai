@@ -17,6 +17,7 @@ from context.persona import (
     PERSONA_V1,
     PERSONA_V2,
     PERSONAS,
+    resolve_persona,
 )
 
 # SCRUM-212 시점 PERSONA 의 sha1. 이 값이 바뀌면 v0 비교 결과를 재현할 수 없다.
@@ -27,10 +28,39 @@ def test_v0_is_unchanged():
     assert hashlib.sha1(PERSONA_V0.encode("utf-8")).hexdigest() == V0_SHA1
 
 
-def test_production_persona_is_v1():
-    assert DEFAULT_PERSONA == "v1"
-    assert PERSONA is PERSONA_V1
+def test_production_persona_is_v2():
+    # SCRUM-215: 운영 기본은 haiku 와 함께 잰 v2.
+    assert DEFAULT_PERSONA == "v2"
+    assert PERSONA is PERSONA_V2
     assert PERSONAS == {"v0": PERSONA_V0, "v1": PERSONA_V1, "v2": PERSONA_V2}
+
+
+@pytest.fixture
+def no_persona_env(monkeypatch):
+    monkeypatch.delenv("LLM_PERSONA", raising=False)
+    return monkeypatch
+
+
+def test_resolve_persona_default(no_persona_env):
+    assert resolve_persona() == "v2"
+    no_persona_env.setenv("LLM_PERSONA", "")
+    assert resolve_persona() == "v2"
+
+
+def test_resolve_persona_env(no_persona_env):
+    no_persona_env.setenv("LLM_PERSONA", "v1")
+    assert resolve_persona() == "v1"
+
+
+def test_resolve_persona_arg_wins(no_persona_env):
+    no_persona_env.setenv("LLM_PERSONA", "v1")
+    assert resolve_persona("v0") == "v0"
+
+
+def test_resolve_persona_unknown_raises(no_persona_env):
+    no_persona_env.setenv("LLM_PERSONA", "v3")
+    with pytest.raises(ValueError, match="v0, v1, v2"):
+        resolve_persona()
 
 
 @pytest.mark.parametrize(
