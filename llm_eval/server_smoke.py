@@ -149,15 +149,23 @@ def build_smoke_service(llm: LLMEngine, persona_text: str, stt: TextSTT):
     )
 
 
-async def _fail_checks(model: str, persona_text: str, case: EvalCase) -> list[dict]:
+FAKE_KEY = "sk-ant-invalid-smoke"
+
+
+def fail_check_engines(model: str) -> dict:
+    """실제 호출 실패를 만드는 엔진. 둘 다 가짜 키라 진짜 키는 요청에 실리지 않는다."""
     from llm.anthropic import AnthropicEngine
 
-    engines = {
-        # 잘못된 키 -> 401. 진짜 키는 쓰지 않는다.
-        "bad_key": AnthropicEngine(model, api_key="sk-ant-invalid-smoke", max_retries=0),
-        # 아주 짧은 제한 시간 -> 시간 초과.
-        "tiny_timeout": AnthropicEngine(model, timeout_s=0.001, max_retries=0),
+    return {
+        # 잘못된 키 -> 401.
+        "bad_key": AnthropicEngine(model, api_key=FAKE_KEY, max_retries=0),
+        # 아주 짧은 제한 시간 -> 인증 전에 시간 초과.
+        "tiny_timeout": AnthropicEngine(model, api_key=FAKE_KEY, timeout_s=0.001, max_retries=0),
     }
+
+
+async def _fail_checks(model: str, persona_text: str, case: EvalCase) -> list[dict]:
+    engines = fail_check_engines(model)
     rows = []
     for label, engine in engines.items():
         stt = TextSTT()

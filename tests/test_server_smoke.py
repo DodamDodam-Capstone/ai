@@ -69,3 +69,14 @@ def test_run_case_records_server_response():
     assert row["reply"] == "재미있었겠다!"
     assert row["error"] is None
     assert row["llm_calls"] == 1
+
+
+def test_fail_check_engines_never_use_real_key(monkeypatch):
+    # 실패 확인은 진짜 키 없이 돈다. 시간 초과 확인도 인증 전에 끊기므로 가짜 키면 충분하다.
+    from llm_eval.server_smoke import fail_check_engines
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "real-key-sentinel")
+    engines = fail_check_engines("claude-haiku-5-5")
+    assert set(engines) == {"bad_key", "tiny_timeout"}
+    for engine in engines.values():
+        assert engine._client.api_key != "real-key-sentinel"
