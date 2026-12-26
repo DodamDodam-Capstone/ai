@@ -140,7 +140,7 @@ $AIHUB_CHILD_SPEECH_ROOT/
 .venv/bin/uvicorn api.server:app --port 8000
 ```
 
-`GEMINI_API_KEY` 가 필요하다. 서버 간 인증은 `AI_SERVER_TOKEN` 으로 켠다.
+고른 LLM 공급사의 API 키가 필요하다. 기본은 haiku 라 `ANTHROPIC_API_KEY` 다 (설정은 `.env.example`). 서버 간 인증은 `AI_SERVER_TOKEN` 으로 켠다.
 
 ## 7. 알려진 한계
 

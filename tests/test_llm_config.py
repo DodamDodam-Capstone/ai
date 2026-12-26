@@ -10,7 +10,7 @@ import logging
 
 import pytest
 
-from api.llm_config import MEASURED, build_serving_llm, is_measured
+from api.llm_config import MEASURED, build_serving_llm, ensure_api_logging, is_measured
 from llm.anthropic import AnthropicEngine
 from llm.openai import OpenAIEngine
 
@@ -96,3 +96,27 @@ def test_engine_without_settings_is_unmeasured():
         model = "gemini-x"
 
     assert is_measured(NoSettings(), "v1") is False
+
+
+def test_gemini_label_uses_engine_name(monkeypatch, caplog):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
+    build_serving_llm()
+    msgs = warnings(caplog)
+    assert len(msgs) == 1
+    assert "gemini / " in msgs[0] and "GeminiEngine" not in msgs[0]
+
+
+def test_api_logging_shows_info():
+    # uvicorn 은 자기 로거만 설정하므로, 어떤 조합으로 떴는지(INFO)가 보이게 api 로거에 처리기를 단다.
+    log = logging.getLogger("api")
+    saved = (list(log.handlers), log.level)
+    try:
+        log.handlers.clear()
+        ensure_api_logging()
+        ensure_api_logging()  # 두 번 불러도 처리기는 하나
+        assert len(log.handlers) == 1
+        assert logging.getLogger("api.llm_config").isEnabledFor(logging.INFO)
+    finally:
+        log.handlers[:] = saved[0]
+        log.setLevel(saved[1])

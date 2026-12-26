@@ -30,6 +30,21 @@ MEASURED: dict[tuple[str, str, str], dict] = {
 }
 
 
+def ensure_api_logging() -> None:
+    """api.* 로거의 INFO 가 서버 콘솔에 보이도록 처리기를 단다.
+
+    uvicorn 은 자기(uvicorn.*) 로거만 설정한다. 그대로 두면 "어떤 LLM 조합으로 떴는지" 같은
+    INFO 가 버려진다. 루트 로거를 건드리면 SDK(httpx) 의 요청 로그까지 쏟아지므로 api 아래만 연다.
+    여러 번 불러도 처리기는 하나만 단다.
+    """
+    log = logging.getLogger("api")
+    if not log.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+        log.addHandler(handler)
+    log.setLevel(logging.INFO)
+
+
 def is_measured(engine: LLMEngine, persona: str) -> bool:
     """엔진과 페르소나가 평가한 조합과 같은지.
 
@@ -61,7 +76,9 @@ def build_serving_llm() -> tuple[LLMEngine, str]:
     persona = resolve_persona()
     engine = build_llm()
     settings = getattr(engine, "settings", {})
-    combo = f"{settings.get('provider', type(engine).__name__)} / {getattr(engine, 'model', '?')} / {persona}"
+    # 엔진마다 공급사 이름(name)이 있다. settings 가 없는 Gemini 도 "gemini" 로 찍힌다.
+    provider = getattr(engine, "name", type(engine).__name__)
+    combo = f"{provider} / {getattr(engine, 'model', '?')} / {persona}"
     if is_measured(engine, persona):
         _log.info("LLM 조합: %s (평가한 조합)", combo)
     else:

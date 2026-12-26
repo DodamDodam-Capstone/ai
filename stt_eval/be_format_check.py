@@ -11,7 +11,7 @@ POST /internal/ai/turns 에 multipart(metadata JSON Part + audio Part)로 보내
     .venv/bin/python -m stt_eval.be_format_check                 # 나이별 5개씩 20개
     .venv/bin/python -m stt_eval.be_format_check --limit-per-age 25
 
-LLM 은 GEMINI_API_KEY 가 있으면 Gemini, 없으면 고정 답변을 내는 가짜 엔진을 쓴다.
+LLM 은 운영 서버와 같은 조합(api/llm_config.py, 기본 haiku · v2)을 쓰고, 키가 없거나 설정이 틀리면 고정 답변을 내는 가짜 엔진을 쓴다.
 TTS 엔진은 아직 없어서 가짜 엔진(텍스트 바이트)을 쓴다. 이 검증의 대상은 STT 와 형식이다.
 """
 
@@ -124,15 +124,20 @@ def build_service():
     from safety.checkers import ReadabilityChecker, RuleChecker
     from stt.qwen import QwenSTT
 
-    if os.environ.get("GEMINI_API_KEY"):
-        from llm.gemini import GeminiEngine
+    # 운영 서버와 같은 조합(api/llm_config.py)을 쓴다. 키가 없거나 설정이 틀리면 가짜 LLM 으로 내려간다.
+    from api.llm_config import build_serving_llm
+    from context.persona import PERSONAS
 
-        llm, llm_name = GeminiEngine(), "Gemini"
-    else:
-        llm, llm_name = FakeLLM(["우와, 그랬구나! 더 이야기해 줄래?"]), "가짜(고정 답변)"
+    try:
+        llm, persona = build_serving_llm()
+        llm_name = f"{llm.name} / {llm.model} / {persona}"
+    except ValueError:
+        llm, persona = FakeLLM(["우와, 그랬구나! 더 이야기해 줄래?"]), "v2"
+        llm_name = "가짜(고정 답변)"
     service = TurnService(
         stt=QwenSTT(),
         llm=llm,
+        persona=PERSONAS[persona],
         tts=FakeTTS(),
         input_checkers=[RuleChecker()],
         output_checkers=[RuleChecker(), ReadabilityChecker()],

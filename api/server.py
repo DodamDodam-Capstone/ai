@@ -50,12 +50,13 @@ _service: TurnService | None = None
 
 def build_service() -> TurnService:
     # 무거운 import 는 서버를 띄울 때만 한다.
-    from api.llm_config import build_serving_llm
+    from api.llm_config import build_serving_llm, ensure_api_logging
     from context.persona import PERSONAS
     from safety.checkers import ReadabilityChecker, RuleChecker
     from stt.qwen import QwenSTT
 
     # STT 모델 로딩(수십 초) 전에 LLM 설정 오류를 먼저 드러낸다.
+    ensure_api_logging()
     llm, persona = build_serving_llm()
     return TurnService(
         stt=QwenSTT(),

@@ -38,7 +38,7 @@ ANTHROPIC_API_KEY=...
 # OPENAI_REASONING_EFFORT=minimal   # OpenAI 추론 모델일 때만
 ```
 
-모델명은 코드에 없다. 실행 인자나 `LLM_MODEL`로 준다.
+평가 CLI 는 모델명을 실행 인자로 받는다 (필수). 운영 서버의 기본 모델(`llm/factory.py`의 `DEFAULT_MODEL`)은 평가에 쓰이지 않는다.
 
 **OpenAI 추론 모델**은 추론 토큰도 응답 상한(200)에 포함된다. 추론 강도를 주지 않으면 상한을
 추론에 다 써서 빈 답(`empty_reply`, `finish_reason="incomplete:max_output_tokens"`)이 나올 수
@@ -227,7 +227,8 @@ python -m pytest tests -q
 
 - `llm/openai.py`, `llm/anthropic.py`는 운영에도 쓸 수 있는 `LLMEngine` 구현체다.
   `llm/factory.py`의 `build_llm()`이 `LLM_PROVIDER`·`LLM_MODEL`로 고른다.
-- 운영 서버(`api/server.py`)는 아직 `GeminiEngine`을 쓴다. 운영 기본 모델 변경은 이 작업의 범위 밖이다.
+- 운영 서버(`api/server.py`)는 `api/llm_config.py`로 공급사·모델·페르소나를 고른다. 비우면 haiku · v2 (SCRUM-215).
+  설정과 되돌리기는 `docs/SCRUM-215_haiku_튜닝.md` 4장.
 
 ## haiku 다듬기 (SCRUM-215)
 
