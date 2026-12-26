@@ -3,6 +3,8 @@
     LLM_PROVIDER             openai / anthropic / gemini. 없으면 gemini (현재 운영 동작 보존)
     LLM_MODEL                모델명. OpenAI·Anthropic 은 기본값이 없다 (모델명 하드코딩 금지)
     OPENAI_REASONING_EFFORT  OpenAI 추론 강도. 없으면 보내지 않는다
+    ANTHROPIC_THINKING       Anthropic 사고. disabled(기본) / adaptive
+    ANTHROPIC_EFFORT         Anthropic 생성 강도. 없으면 보내지 않는다
     {OPENAI,ANTHROPIC,GEMINI}_API_KEY
 
 API 키가 없으면 어댑터를 만들기 전에 멈춘다. 평가 100건이 전부 오류로 쌓이는 대신
@@ -34,7 +36,8 @@ def build_llm(provider: str | None = None, model: str | None = None, **kwargs) -
         provider: openai / anthropic / gemini. None 이면 LLM_PROVIDER, 그것도 없으면 gemini.
         model: 모델명. None 이면 LLM_MODEL. Gemini 는 GEMINI_MODEL·어댑터 기본값까지 본다.
         **kwargs: 어댑터 생성자에 넘길 인자 (timeout_s, max_retries, client,
-            reasoning_effort). Gemini 는 받지 않는 인자를 무시한다.
+            reasoning_effort, thinking, effort). 공급사에 맞지 않는 인자는 버린다.
+            Gemini 는 받지 않는 인자를 무시한다.
 
     Returns:
         LLMEngine 구현체.
@@ -63,6 +66,8 @@ def build_llm(provider: str | None = None, model: str | None = None, **kwargs) -
     if provider == "openai":
         from llm.openai import OpenAIEngine
 
+        kwargs.pop("thinking", None)
+        kwargs.pop("effort", None)
         if kwargs.get("reasoning_effort") is None:
             kwargs["reasoning_effort"] = os.environ.get("OPENAI_REASONING_EFFORT") or None
         return OpenAIEngine(model, **kwargs)
@@ -70,4 +75,11 @@ def build_llm(provider: str | None = None, model: str | None = None, **kwargs) -
     from llm.anthropic import AnthropicEngine
 
     kwargs.pop("reasoning_effort", None)
+    for arg, env in (("thinking", "ANTHROPIC_THINKING"), ("effort", "ANTHROPIC_EFFORT")):
+        if kwargs.get(arg) is None:
+            value = os.environ.get(env) or None
+            if value is None:
+                kwargs.pop(arg, None)
+            else:
+                kwargs[arg] = value
     return AnthropicEngine(model, **kwargs)

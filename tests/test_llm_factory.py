@@ -26,6 +26,8 @@ _ENV = (
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "OPENAI_REASONING_EFFORT",
+    "ANTHROPIC_THINKING",
+    "ANTHROPIC_EFFORT",
 )
 
 
@@ -122,3 +124,34 @@ def test_switching_providers_same_interface():
     assert [f.name for f in dataclasses.fields(r1)] == [f.name for f in dataclasses.fields(r2)]
     assert set(r1.raw) == set(r2.raw)
     assert r1.error is None and r2.error is None
+
+
+# ------------------------------------------------------- SCRUM-215 사고·effort
+
+
+def test_anthropic_reads_thinking_effort_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_THINKING", "adaptive")
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "low")
+    e = build_llm("anthropic", "c1", client=object())
+    assert e.settings["thinking"] == "adaptive"
+    assert e.settings["effort"] == "low"
+
+
+def test_anthropic_kwargs_override_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "low")
+    e = build_llm("anthropic", "c1", client=object(), effort="high")
+    assert e.settings["effort"] == "high"
+
+
+def test_anthropic_empty_env_means_default(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_THINKING", "")
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "")
+    e = build_llm("anthropic", "c1", client=object())
+    assert e.settings["thinking"] == "disabled"
+    assert e.settings["effort"] is None
+
+
+def test_openai_ignores_anthropic_settings():
+    e = build_llm("openai", "m1", client=object(), thinking="adaptive", effort="low")
+    assert isinstance(e, OpenAIEngine)
+    assert "thinking" not in e.settings and "effort" not in e.settings
