@@ -228,3 +228,28 @@ python -m pytest tests -q
 - `llm/openai.py`, `llm/anthropic.py`는 운영에도 쓸 수 있는 `LLMEngine` 구현체다.
   `llm/factory.py`의 `build_llm()`이 `LLM_PROVIDER`·`LLM_MODEL`로 고른다.
 - 운영 서버(`api/server.py`)는 아직 `GeminiEngine`을 쓴다. 운영 기본 모델 변경은 이 작업의 범위 밖이다.
+
+## haiku 다듬기 (SCRUM-215)
+
+설정(사고·effort)과 프롬프트를 dev 문항으로만 고르고, holdout 문항은 마지막 과적합 확인에만 쓴다.
+
+```bash
+# 분할 파일 (커밋된 llm_eval/splits/scrum215.json 을 다시 만들 때만)
+python -m llm_eval.split --seed 215
+
+# dev 문항만 생성
+python -m llm_eval.run anthropic claude-haiku-5-5 --split dev --thinking adaptive --effort low --delay 0.5
+
+# 심판 채점 후 dev 점수 (mini v1 기준선은 214 판정에서 같은 규칙으로 계산)
+python -m llm_eval.judge --manifest llm_eval/results/scrum215/stage1/manifest.json
+python -m llm_eval.devscore dev --manifest llm_eval/results/scrum215/stage1/manifest.json
+
+# 최종 평가(사람 검토까지) 뒤 holdout 비교
+python -m llm_eval.devscore holdout --final-merged llm_eval/results/scrum215/final/merged.jsonl \
+    --final-combo <최종 조합>
+```
+
+- dev 통과율은 두 심판이 모두 `통과`를 준 문항 비율이다. 심판 오류·미채점 문항은 분모에서 빼고 따로 센다.
+- 사고를 켜거나 effort 를 준 결과는 조합 이름에 꼬리표가 붙는다 (예: `anthropic/claude-haiku-5-5/v1/adaptive-low`).
+  꼬리표가 없는 설정은 SCRUM-214 와 이름이 같다.
+- holdout 통과율 차이가 5%p 를 넘으면 과적합 의심 경고를 낸다. 합격 기준은 아니다.
