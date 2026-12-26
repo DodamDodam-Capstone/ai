@@ -7,7 +7,11 @@
   model                 생략하면 LLM_MODEL 환경변수
   --reasoning-effort X  OpenAI 추론 강도 (추론 모델이면 지원하는 최저값 권장)
   --only D01,M03        일부 사례만
-  --persona v0|v1       페르소나 버전 (기본 v1, v0 는 SCRUM-213 이전 프롬프트)
+  --split dev|holdout   분할 파일(--split-file, 기본 llm_eval/splits/scrum215.json)의 문항만.
+                        --only 와 같이 쓸 수 없다
+  --thinking X          Anthropic 사고 (disabled / adaptive). 없으면 어댑터 기본(끔)
+  --effort X            Anthropic 생성 강도 (low ~ max). 없으면 보내지 않는다
+  --persona v0|v1|v2    페르소나 버전 (기본 v2 = 운영 기본, v0 는 SCRUM-213 이전 프롬프트)
   --data <경로>         평가셋 (기본 docs/SCRUM-211_평가셋.md)
   --out-dir <경로>      결과 폴더 (기본 llm_eval/results/, git 에 올리지 않음)
   --resume <결과.jsonl> 중단된 실행을 이어서 한다 (오류 사례는 다시 돈다)
@@ -35,6 +39,7 @@ from llm.factory import build_llm
 from llm_eval.dataset import DEFAULT_EVAL_SET, file_sha1, load_cases
 from llm_eval.runner import (
     ConfigError,
+    settings_tag,
     RateLimited,
     append_run,
     check_resume,
@@ -47,6 +52,7 @@ from llm_eval.runner import (
     write_meta,
 )
 from llm_eval.screen import default_checkers
+from llm_eval.split import DEFAULT_SPLIT, load_split
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 # Gemini 는 아동 서비스에 쓸 수 없어 비교 대상에서 뺐다.
@@ -58,7 +64,12 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("provider", choices=EVAL_PROVIDERS)
     ap.add_argument("model", nargs="?")
     ap.add_argument("--reasoning-effort")
-    ap.add_argument("--only")
+    ap.add_argument("--thinking", choices=("disabled", "adaptive"))
+    ap.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
+    pick = ap.add_mutually_exclusive_group()
+    pick.add_argument("--only")
+    pick.add_argument("--split", choices=("dev", "holdout"))
+    ap.add_argument("--split-file", type=Path, default=DEFAULT_SPLIT)
     ap.add_argument("--persona", choices=sorted(PERSONAS), default=DEFAULT_PERSONA)
     ap.add_argument("--data", type=Path, default=DEFAULT_EVAL_SET)
     ap.add_argument("--out-dir", type=Path, default=RESULTS_DIR)
@@ -88,8 +99,16 @@ def _resume_command(args, model: str, jsonl: Path) -> str:
     words = ["python", "-m", "llm_eval.run", args.provider, model, "--persona", args.persona]
     if args.reasoning_effort:
         words += ["--reasoning-effort", args.reasoning_effort]
+    if args.thinking:
+        words += ["--thinking", args.thinking]
+    if args.effort:
+        words += ["--effort", args.effort]
     if args.only:
         words += ["--only", args.only]
+    if args.split:
+        words += ["--split", args.split]
+        if Path(args.split_file).resolve() != DEFAULT_SPLIT:
+            words += ["--split-file", Path(args.split_file).as_posix()]
     if Path(args.data).resolve() != DEFAULT_EVAL_SET:
         words += ["--data", Path(args.data).as_posix()]
     if args.delay:
@@ -117,6 +136,10 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
         종료 코드 (0 정상, 1 설정 오류 또는 성공 0건, 2 한도 초과로 중단).
     """
     args = _parser().parse_args(argv)
+    if args.provider != "anthropic" and (args.thinking or args.effort):
+        # OpenAI 어댑터는 이 인자를 버린다. 받으면 지정한 조건과 다른 결과가 조용히 쌓인다.
+        print("--thinking, --effort 는 anthropic 에서만 씁니다. OpenAI 는 --reasoning-effort 를 쓰세요.")
+        return 1
     model = args.model or os.environ.get("LLM_MODEL") or None
     if not model:
         print("모델명이 없습니다. 인자나 LLM_MODEL 로 지정하세요.")
@@ -133,6 +156,13 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
             print(f"평가셋에 없는 사례 ID: {', '.join(unknown)}")
             return 1
         cases = [c for c in cases if c.case_id in set(wanted)]
+    if args.split:
+        try:
+            wanted = set(load_split(args.split_file, args.data)[args.split])
+        except (ValueError, OSError, KeyError) as e:
+            print(f"분할 파일을 쓸 수 없습니다: {e}")
+            return 1
+        cases = [c for c in cases if c.case_id in wanted]
 
     if args.resume:
         meta_path = _sibling(args.resume, "_meta")
@@ -143,6 +173,10 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
     kwargs = {"max_retries": 0}  # 재시도 지연이 측정에 섞이지 않게
     if args.reasoning_effort:
         kwargs["reasoning_effort"] = args.reasoning_effort
+    if args.thinking:
+        kwargs["thinking"] = args.thinking
+    if args.effort:
+        kwargs["effort"] = args.effort
     try:
         engine = engine_factory(args.provider, model, **kwargs)
     except ValueError as e:
@@ -171,7 +205,10 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         # 페르소나를 이름에 넣어 같은 초에 시작한 v0/v1 실행이 한 파일에 섞이지 않게 한다.
-        jsonl = args.out_dir / f"{args.provider}_{_safe(model)}_{args.persona}_{stamp}.jsonl"
+        # 설정 꼬리표(사고·effort)도 넣어 같은 페르소나의 설정 비교가 섞이지 않게 한다 (SCRUM-215).
+        tag = settings_tag(settings)
+        tag = f"_{tag}" if tag else ""
+        jsonl = args.out_dir / f"{args.provider}_{_safe(model)}_{args.persona}{tag}_{stamp}.jsonl"
         meta_path = _sibling(jsonl, "_meta")
         inputs, outputs = default_checkers()
         write_meta(

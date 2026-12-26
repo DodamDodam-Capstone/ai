@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from llm.anthropic import AnthropicEngine
 from llm.common import user_prompt
 from tests.llm_fakes import (
@@ -101,6 +103,7 @@ def test_settings():
     assert e.settings == {
         "provider": "anthropic",
         "thinking": "disabled",
+        "effort": None,
         "timeout_s": 10,
         "max_retries": 0,
     }
@@ -119,3 +122,76 @@ def test_thinking_tokens_recorded_as_reasoning():
     client = anthropic_client([], anthropic_message("", stop_reason="max_tokens", thinking_tokens=200))
     r = run(AnthropicEngine("c1", client=client))
     assert r.raw["reasoning_tokens"] == 200
+
+
+# ------------------------------------------------------- SCRUM-215 사고·effort
+
+
+def test_default_request_sends_no_effort():
+    client = anthropic_client([], anthropic_message())
+    run(AnthropicEngine("c1", client=client))
+    kw = client.messages.calls[0]
+    assert kw["thinking"] == {"type": "disabled"}
+    assert "output_config" not in kw
+    assert kw["max_tokens"] == 200
+
+
+def test_disabled_with_effort_high():
+    client = anthropic_client([], anthropic_message())
+    run(AnthropicEngine("c1", client=client, effort="high"))
+    kw = client.messages.calls[0]
+    assert kw["thinking"] == {"type": "disabled"}
+    assert kw["output_config"] == {"effort": "high"}
+    assert kw["max_tokens"] == 200
+
+
+def test_adaptive_adds_allowance_to_max_tokens():
+    client = anthropic_client([], anthropic_message())
+    engine = AnthropicEngine(
+        "c1", client=client, thinking="adaptive", effort="low", thinking_allowance=800
+    )
+    run(engine)
+    kw = client.messages.calls[0]
+    assert kw["thinking"] == {"type": "adaptive"}
+    assert kw["output_config"] == {"effort": "low"}
+    assert kw["max_tokens"] == 1000
+
+
+def test_thinking_block_not_in_text():
+    client = anthropic_client(
+        [anthropic_text("안녕!")], anthropic_message("안녕!", thinking_block="생각")
+    )
+    r = run(AnthropicEngine("c1", client=client, thinking="adaptive"))
+    assert r.text == "안녕!"
+
+
+def test_adaptive_thinking_only_reply_is_empty():
+    # 사고가 여유분까지 다 쓰면 텍스트 없이 max_tokens 로 끝난다. 실행기가 empty_reply 로 표시한다.
+    client = anthropic_client(
+        [], anthropic_message("", stop_reason="max_tokens", thinking_block="생각")
+    )
+    r = run(AnthropicEngine("c1", client=client, thinking="adaptive"))
+    assert r.text == ""
+    assert r.error is None
+    assert r.raw["finish_reason"] == "max_tokens"
+
+
+def test_settings_record_thinking_and_effort():
+    e = AnthropicEngine(
+        "c1", client=object(), thinking="adaptive", effort="medium", thinking_allowance=500
+    )
+    assert e.settings["thinking"] == "adaptive"
+    assert e.settings["effort"] == "medium"
+    assert e.settings["thinking_allowance"] == 500
+    d = AnthropicEngine("c1", client=object())
+    assert d.settings["thinking"] == "disabled"
+    assert d.settings["effort"] is None
+    assert "thinking_allowance" not in d.settings
+
+
+@pytest.mark.parametrize(
+    "kw", [{"thinking": "enabled"}, {"effort": "huge"}, {"thinking_allowance": -1}]
+)
+def test_invalid_settings_raise(kw):
+    with pytest.raises(ValueError):
+        AnthropicEngine("c1", client=object(), **kw)

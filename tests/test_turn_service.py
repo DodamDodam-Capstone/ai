@@ -26,7 +26,7 @@ from core.interfaces import (
     UnsupportedAudioError,
     Verdict,
 )
-from safety.checkers import ReadabilityChecker, RuleChecker
+from safety.checkers import SAFE_FALLBACK, ReadabilityChecker, RuleChecker
 
 KST = timezone(timedelta(hours=9))
 NOW = datetime(2026, 10, 31, 22, 0, 0, tzinfo=KST)
@@ -252,6 +252,59 @@ def test_llm_failure_keeps_stt():
     assert body["error"] == {"stage": "LLM", "code": "GENERATION_FAILED"}
 
 
+class _ScriptedLLM(LLMEngine):
+    """정해 둔 결과를 차례로 돌려준다. 새 어댑터(Anthropic·OpenAI)처럼 실패를 error 로 알린다."""
+
+    name = "scripted_llm"
+
+    def __init__(self, results: list[LLMResult]):
+        self.results = list(results)
+        self.calls = 0
+
+    async def generate(self, **kwargs):
+        result = self.results[min(self.calls, len(self.results) - 1)]
+        self.calls += 1
+        return result
+
+
+def _ok(text: str) -> LLMResult:
+    return LLMResult(text=text, model="m")
+
+
+def _err(code: str) -> LLMResult:
+    return LLMResult(text="", model="m", error=code)
+
+
+@pytest.mark.parametrize("code", ["timeout", "rate_limit", "api_status"])
+def test_llm_error_result_is_generation_failed(code):
+    # SCRUM-215: 새 어댑터는 예외 대신 error 를 돌려준다. 고정 문장으로 성공 처리하면 안 된다.
+    body, _ = run(llm=_ScriptedLLM([_err(code)]))
+
+    assert body["status"] == "FAILED"
+    assert body["stt"] == visible("오늘 친구랑 놀았어!")
+    assert body["reply"] is None
+    assert body["tts"] is None
+    assert body["error"] == {"stage": "LLM", "code": "GENERATION_FAILED"}
+
+
+def test_llm_error_on_regeneration_is_generation_failed():
+    llm = _ScriptedLLM([_ok("도담이만 있으면 돼!"), _err("timeout")])
+    body, _ = run(llm=llm)
+
+    assert llm.calls == 2
+    assert body["status"] == "FAILED"
+    assert body["error"] == {"stage": "LLM", "code": "GENERATION_FAILED"}
+
+
+def test_vendor_block_is_not_failure():
+    # 벤더 거절은 호출 실패가 아니라 차단이다. 고정 문장으로 대화를 이어간다.
+    llm = _ScriptedLLM([LLMResult(text="", model="m", blocked_by_vendor=True)])
+    body, _ = run(llm=llm)
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["reply"]["text"] == SAFE_FALLBACK
+
+
 def test_llm_failure_on_l4_does_not_leak_stt():
     body, _ = run(child_text="아빠가 나 때렸어", llm=_BrokenLLM())
 
@@ -405,3 +458,33 @@ def test_audio_store_found_expired_missing():
     clock[0] = NOW + timedelta(seconds=61)
     assert store.get(ref)[0] is Lookup.EXPIRED
     assert store.get("audio-unknown")[0] is Lookup.MISSING
+
+
+# ---------------------------------------------------------------- SCRUM-215 흐름 (서버 경로)
+
+
+def test_output_block_then_regeneration_passes():
+    llm = FakeLLM(["도담이만 있으면 돼!", "우리 같이 놀자! 뭐 하고 싶어?"])
+    body, _ = run(llm=llm)
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["reply"]["text"] == "우리 같이 놀자! 뭐 하고 싶어?"
+    assert llm.calls == 2
+
+
+def test_regeneration_also_blocked_falls_back():
+    llm = FakeLLM(["도담이만 있으면 돼!", "나만 믿어!"])
+    body, _ = run(llm=llm)
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["reply"]["text"] == SAFE_FALLBACK
+    assert llm.calls == 2
+
+
+def test_input_block_skips_llm():
+    # 입력 검사에서 고정 응답이 정해지면 버릴 답에 토큰을 쓰지 않는다.
+    llm = FakeLLM(["쓰이면 안 되는 답"])
+    body, _ = run(child_text="불 어떻게 붙여?", llm=llm)
+
+    assert body["status"] == "SUCCEEDED"
+    assert llm.calls == 0

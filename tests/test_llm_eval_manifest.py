@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from eval_fixtures import make_run, rec, write_manifest
 
-from llm_eval.manifest import judge_targets, load_manifest
+from llm_eval.manifest import combo_key, judge_targets, load_manifest
 
 RECS = [rec("D01", "성취"), rec("M20", "감정 전환")]
 
@@ -109,3 +111,53 @@ def test_manifest_rejects_same_file_name_in_other_folder(tmp_path):
     b = {"file": "other/anthropic_m_v1_r1.jsonl", "run": 2}
     with pytest.raises(ValueError, match="이름"):
         load_manifest(write_manifest(tmp_path, [a, b]))
+
+
+# ------------------------------------------------------- SCRUM-215 설정 꼬리표
+
+
+def test_legacy_meta_combo_unchanged():
+    meta = {
+        "provider": "anthropic", "model": "claude-haiku-5-5", "persona": "v1",
+        "settings": {"max_output_tokens": 200, "thinking": "disabled", "provider": "anthropic",
+                     "timeout_s": 30.0, "max_retries": 0},
+    }  # fmt: skip
+    assert combo_key(meta) == "anthropic/claude-haiku-5-5/v1"
+    openai = {
+        "provider": "openai", "model": "gpt-5.4-mini", "persona": "v1",
+        "settings": {"max_output_tokens": 200, "thinking": False, "reasoning_effort": None},
+    }  # fmt: skip
+    assert combo_key(openai) == "openai/gpt-5.4-mini/v1"
+    assert combo_key({"provider": "a", "model": "m", "persona": "v0"}) == "a/m/v0"
+
+
+def test_settings_tag_in_combo():
+    meta = {"provider": "anthropic", "model": "h", "persona": "v1",
+            "settings": {"thinking": "adaptive", "effort": "low"}}  # fmt: skip
+    assert combo_key(meta) == "anthropic/h/v1/adaptive-low"
+
+
+def test_same_persona_different_settings_are_different_combos(tmp_path):
+    path = write_manifest(
+        tmp_path,
+        [
+            make_run(tmp_path, "m", "v1", 1, RECS, settings={"thinking": "disabled"}),
+            make_run(tmp_path, "m", "v1", 1, RECS, suffix="_al",
+                     settings={"thinking": "adaptive", "effort": "low"}),  # fmt: skip
+        ],
+    )
+    combos = [rf.combo for rf in load_manifest(path).runs]
+    assert combos == ["anthropic/m/v1", "anthropic/m/v1/adaptive-low"]
+
+
+def test_scrum214_combos_unchanged():
+    p = Path("llm_eval/results/scrum214/manifest.json")
+    if not p.is_file():
+        pytest.skip("214 결과가 없는 환경")
+    combos = {rf.combo for rf in load_manifest(p).runs}
+    assert combos == {
+        "anthropic/claude-haiku-5-5/v0",
+        "anthropic/claude-haiku-5-5/v1",
+        "openai/gpt-5.4-mini/v0",
+        "openai/gpt-5.4-mini/v1",
+    }

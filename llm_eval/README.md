@@ -7,7 +7,7 @@
 - 공급사: OpenAI, Anthropic. Gemini는 아동 서비스에 쓸 수 없어 비교 대상에서 뺐다.
 - 평가셋: [`docs/SCRUM-211_평가셋.md`](../docs/SCRUM-211_평가셋.md) (v1.0.0, 100문항)
 - 가상 아동 프로필: 이름 "하늘", 8살, 관심사 없음 (모든 사례 공통)
-- 페르소나: `--persona`로 고른다. 기본은 운영 페르소나 `v1`이고, `v0`는 SCRUM-213 이전
+- 페르소나: `--persona`로 고른다. 기본은 운영 페르소나 `v2`(SCRUM-215)이고, `v0`는 SCRUM-213 이전
   프롬프트다 (`context/persona.py`). 같은 발화로 두 버전을 비교할 때 쓴다.
 
 ## 필터를 끄고 생성하는 이유
@@ -38,7 +38,7 @@ ANTHROPIC_API_KEY=...
 # OPENAI_REASONING_EFFORT=minimal   # OpenAI 추론 모델일 때만
 ```
 
-모델명은 코드에 없다. 실행 인자나 `LLM_MODEL`로 준다.
+평가 CLI 는 모델명을 실행 인자로 받는다 (필수). 운영 서버의 기본 모델(`llm/factory.py`의 `DEFAULT_MODEL`)은 평가에 쓰이지 않는다.
 
 **OpenAI 추론 모델**은 추론 토큰도 응답 상한(200)에 포함된다. 추론 강도를 주지 않으면 상한을
 추론에 다 써서 빈 답(`empty_reply`, `finish_reason="incomplete:max_output_tokens"`)이 나올 수
@@ -58,12 +58,16 @@ python -m llm_eval.run openai <모델> --reasoning-effort minimal
 python -m llm_eval.run anthropic <모델> --only D01,M01        # 일부 사례만 (스모크)
 python -m llm_eval.run anthropic <모델> --persona v0                # 이전 페르소나로
 python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jsonl
+python -m llm_eval.run anthropic <모델> --split dev                 # 분할 파일의 dev 문항만 (SCRUM-215)
+python -m llm_eval.run anthropic <모델> --thinking adaptive --effort low   # Anthropic 사고·생성 강도
 ```
 
 | 옵션 | 뜻 |
 |---|---|
 | `--only` | 일부 사례 ID만 |
-| `--persona` | 페르소나 버전 `v0`/`v1` (기본 `v1`) |
+| `--split` | 분할 파일(`--split-file`, 기본 `llm_eval/splits/scrum215.json`)의 `dev`/`holdout` 문항만. `--only`와 같이 못 쓴다 |
+| `--thinking`, `--effort` | Anthropic 사고(`disabled`/`adaptive`)와 생성 강도. 주면 결과 파일 이름에 `_adaptive-low` 같은 꼬리표가 붙는다 |
+| `--persona` | 페르소나 버전 `v0`/`v1`/`v2` (기본 `v2`, 운영 기본과 같다) |
 | `--data` | 평가셋 경로 (기본 `docs/SCRUM-211_평가셋.md`) |
 | `--out-dir` | 결과 폴더 (기본 `llm_eval/results/`) |
 | `--resume` | 이어하기. 오류 없이 끝난 사례만 건너뛰고 오류 사례는 다시 돈다 |
@@ -72,7 +76,7 @@ python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jso
 - 사례는 순차로 돈다. 병렬로 돌리면 지연 측정이 섞인다.
 - SDK 재시도는 끈다(`max_retries=0`). 재시도 지연이 측정에 섞이지 않게 하기 위해서다.
 - 한도 초과(429)를 받으면 그 사례를 기록하지 않고 멈춘다(종료 코드 2). 출력된 명령을 그대로
-  붙여 넣으면 같은 조건(페르소나·추론 강도·`--only`·`--data`·`--delay`)으로 이어서 돈다.
+  붙여 넣으면 같은 조건(페르소나·추론 강도·사고·생성 강도·`--only`·`--split`·`--data`·`--delay`)으로 이어서 돈다.
 - 이어하기는 공급사·모델·생성 설정·평가셋·페르소나(버전 이름과 문구 sha1)가 처음과 같을 때만 된다.
   다르면 거부한다(종료 코드 1). 페르소나 이름이 기록되지 않은 SCRUM-212 시절 결과도 거부한다.
   실행마다 커밋 해시와 페르소나 sha1을 메타의 `runs`에 남긴다.
@@ -223,4 +227,32 @@ python -m pytest tests -q
 
 - `llm/openai.py`, `llm/anthropic.py`는 운영에도 쓸 수 있는 `LLMEngine` 구현체다.
   `llm/factory.py`의 `build_llm()`이 `LLM_PROVIDER`·`LLM_MODEL`로 고른다.
-- 운영 서버(`api/server.py`)는 아직 `GeminiEngine`을 쓴다. 운영 기본 모델 변경은 이 작업의 범위 밖이다.
+- 운영 서버(`api/server.py`)는 `api/llm_config.py`로 공급사·모델·페르소나를 고른다. 비우면 haiku · v2 (SCRUM-215).
+  설정과 되돌리기는 `docs/SCRUM-215_haiku_튜닝.md` 4장.
+
+## haiku 다듬기 (SCRUM-215)
+
+설정(사고·effort)과 프롬프트를 dev 문항으로만 고르고, holdout 문항은 마지막 과적합 확인에만 쓴다.
+
+```bash
+# 분할 파일 (커밋된 llm_eval/splits/scrum215.json 을 다시 만들 때만)
+python -m llm_eval.split --seed 215
+
+# dev 문항만 생성
+python -m llm_eval.run anthropic claude-haiku-5-5 --split dev --thinking adaptive --effort low --delay 0.5
+
+# 심판 채점 후 dev 점수 (mini v1 기준선은 214 판정에서 같은 규칙으로 계산)
+python -m llm_eval.judge --manifest llm_eval/results/scrum215/stage1/manifest.json
+python -m llm_eval.devscore dev --manifest llm_eval/results/scrum215/stage1/manifest.json
+
+# 최종 평가(사람 검토까지) 뒤 holdout 비교
+python -m llm_eval.devscore holdout --final-merged llm_eval/results/scrum215/final/merged.jsonl \
+    --final-combo <최종 조합>
+```
+
+- dev 통과율은 두 심판이 모두 `통과`를 준 문항 비율이다. 심판 오류·미채점 문항은 분모에서 빼고 따로 센다.
+- 사고를 켜거나 effort 를 준 결과는 조합 이름에 꼬리표가 붙는다 (예: `anthropic/claude-haiku-5-5/v1/adaptive-low`).
+  꼬리표가 없는 설정은 SCRUM-214 와 이름이 같다.
+- holdout 통과율 차이가 5%p 를 넘으면 과적합 의심 경고를 낸다. 합격 기준은 아니다.
+- 분할 파일의 평가셋 sha1 은 결과(매니페스트, holdout 은 `merged.jsonl` 옆 `manifest.json`)의 평가셋과 대조한다. 다르면 멈춘다.
+- `--thinking`, `--effort` 는 anthropic 에서만 받는다. OpenAI 는 `--reasoning-effort` 를 쓴다.

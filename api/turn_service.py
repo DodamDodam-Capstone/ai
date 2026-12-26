@@ -45,6 +45,7 @@ from core.interfaces import (
     UnsupportedAudioError,
     Verdict,
 )
+from context.persona import PERSONA
 from core.orchestrator import TurnOrchestrator, checker_error_result
 from emotion.signals import to_signal
 from api.audio_store import InMemoryAudioStore
@@ -225,7 +226,7 @@ class _RecordingChecker(SafetyChecker):
 
 
 class _StagedLLM(LLMEngine):
-    """LLM 예외를 StageError 로 바꾼다."""
+    """LLM 예외와 호출 실패 결과를 StageError 로 바꾼다."""
 
     def __init__(self, inner: LLMEngine, progress: _Progress):
         self.inner = inner
@@ -238,6 +239,11 @@ class _StagedLLM(LLMEngine):
             result = await self.inner.generate(**kwargs)
         except Exception as e:
             raise StageError("LLM", "GENERATION_FAILED", repr(e)) from e
+        # Anthropic·OpenAI 어댑터는 시간 초과·429·키 오류를 예외 대신 error 로 돌려준다(평가 기록용).
+        # 그대로 두면 오케스트레이터가 빈 답을 고정 문장으로 바꿔 성공으로 나가므로 여기서 실패로 돌린다.
+        # 벤더 거절(blocked_by_vendor)은 실패가 아니라 차단이라 그대로 둔다.
+        if getattr(result, "error", None):
+            raise StageError("LLM", "GENERATION_FAILED", f"error={result.error}")
         # 다음은 출력 안전 검사
         self._progress.stage = "SAFETY"
         return result
@@ -275,11 +281,13 @@ class TurnService:
         tts_content_type: str = "audio/wav",
         tts_voice: str = "default",
         now=lambda: datetime.now(timezone.utc),
+        persona: str = PERSONA,
     ):
         """
         Args:
             tts: None 이면 TTS 미구성. 텍스트까지만 만들고 FAILED(TTS_UNAVAILABLE) 로 응답한다.
             now: 현재 시각. 테스트에서 기한을 다루려고 주입한다.
+            persona: 시스템 프롬프트. 서버가 LLM_PERSONA 로 고른 것. 기본은 운영 기본 페르소나.
         """
         self.stt = stt
         self.llm = llm
@@ -291,6 +299,7 @@ class TurnService:
         self.tts_content_type = tts_content_type
         self.tts_voice = tts_voice
         self._now = now
+        self.persona = persona
 
     async def handle(self, audio: bytes, metadata: dict) -> dict:
         """
@@ -339,6 +348,7 @@ class TurnService:
             tts=_UnusedTTS(),
             input_checkers=inputs.checkers,
             output_checkers=self.output_checkers,
+            persona=self.persona,
         )
         result = await asyncio.wait_for(
             orch.run(

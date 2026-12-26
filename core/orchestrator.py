@@ -123,6 +123,7 @@ class TurnOrchestrator:
         max_regenerations: int = 1,
         emotion_classifier: EmotionClassifier | None = None,
         on_emotion: Callable[[EmotionSignal], None] | None = None,
+        persona: str = PERSONA,
     ):
         """엔진 구현체를 주입받아 오케스트레이터를 구성.
 
@@ -136,6 +137,8 @@ class TurnOrchestrator:
             emotion_classifier: 감정 분류기. None 이면 감정 분류를 하지 않는다.
             on_emotion: 조립된 신호를 받을 콜백. 오케스트레이터가 로거를 직접 import
                 하지 않도록 적재는 호출부에 맡긴다. None 이면 감정 분류를 하지 않는다.
+            persona: 시스템 프롬프트(static_system). 서버는 LLM_PERSONA 로 고른 것을 넘긴다.
+                기본은 운영 기본 페르소나.
         """
         self.stt = stt
         self.llm = llm
@@ -145,6 +148,7 @@ class TurnOrchestrator:
         self.max_regenerations = max_regenerations
         self.emotion_classifier = emotion_classifier
         self.on_emotion = on_emotion
+        self.persona = persona
 
     async def run(
         self,
@@ -265,7 +269,7 @@ class TurnOrchestrator:
             t = time.perf_counter()
             for attempt in range(self.max_regenerations + 1):
                 llm_out = await self.llm.generate(
-                    static_system=PERSONA,
+                    static_system=self.persona,
                     dynamic_context=dynamic,
                     user_utterance=child_text,
                     max_output_tokens=200,

@@ -22,6 +22,7 @@ import statistics
 
 from dotenv import load_dotenv
 from core.fakes import FakeSTT, FakeTTS
+from context.persona import PERSONAS
 from core.orchestrator import TurnOrchestrator
 from llm.gemini import GeminiEngine
 from safety.checkers import ReadabilityChecker, RuleChecker
@@ -71,6 +72,9 @@ async def main():
         tts=FakeTTS(),
         input_checkers=[RuleChecker()],
         output_checkers=[RuleChecker(), ReadabilityChecker()],
+        # 운영 기본 페르소나는 SCRUM-215 부터 v2(haiku 용)다. Gemini 실측은 예전 기록과
+        # 비교되도록 그때 쓰던 v1 로 고정한다.
+        persona=PERSONAS["v1"],
     )
 
     history: list[tuple[str, str]] = []
