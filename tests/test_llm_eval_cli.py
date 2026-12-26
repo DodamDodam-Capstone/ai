@@ -381,3 +381,13 @@ def test_result_file_name_without_tag(tmp_path):
     assert main(["anthropic", "m1", "--only", "D01", "--out-dir", str(tmp_path)], engine_factory=tuned_factory()) == 0
     jsonl, _, _ = outputs(tmp_path)
     assert jsonl[0].name.startswith("anthropic_m1_v1_2")
+
+
+@pytest.mark.parametrize("flag", [["--thinking", "adaptive"], ["--effort", "high"]])
+def test_openai_rejects_anthropic_only_flags(tmp_path, capsys, flag):
+    # OpenAI 어댑터는 이 인자를 버리므로, 받으면 지정한 조건과 다른 결과가 조용히 쌓인다.
+    build = factory()
+    code = main(["openai", "m1", "--only", "D01", "--out-dir", str(tmp_path), *flag], engine_factory=build)
+    assert code == 1
+    assert build.calls == []
+    assert "anthropic" in capsys.readouterr().out

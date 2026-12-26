@@ -253,3 +253,5 @@ python -m llm_eval.devscore holdout --final-merged llm_eval/results/scrum215/fin
 - 사고를 켜거나 effort 를 준 결과는 조합 이름에 꼬리표가 붙는다 (예: `anthropic/claude-haiku-5-5/v1/adaptive-low`).
   꼬리표가 없는 설정은 SCRUM-214 와 이름이 같다.
 - holdout 통과율 차이가 5%p 를 넘으면 과적합 의심 경고를 낸다. 합격 기준은 아니다.
+- 분할 파일의 평가셋 sha1 은 결과(매니페스트, holdout 은 `merged.jsonl` 옆 `manifest.json`)의 평가셋과 대조한다. 다르면 멈춘다.
+- `--thinking`, `--effort` 는 anthropic 에서만 받는다. OpenAI 는 `--reasoning-effort` 를 쓴다.

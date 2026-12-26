@@ -80,3 +80,61 @@ def test_holdout_report_no_warning_within_5pt():
     final = [f(i, "통과") for i in ("H1", "H2")]
     base = [f(i, "통과", combo="m") for i in ("H1", "H2")]
     assert "과적합 의심" not in holdout_report(final, "c", base, "m", {"H1", "H2"})
+
+
+# ------------------------------------------------- 최종 리뷰: 분할 파일과 결과의 평가셋 대조
+
+
+def _split(tmp_path, eval_sha1):
+    import json
+
+    p = tmp_path / "split.json"
+    p.write_text(
+        json.dumps({"seed": 1, "eval_sha1": eval_sha1, "dev": ["D01"], "holdout": ["M20"]}),
+        encoding="utf-8",
+    )
+    return p
+
+
+def _manifest_dir(root, eval_sha1):
+    from eval_fixtures import make_run, rec, write_manifest
+
+    root.mkdir(parents=True, exist_ok=True)
+    runs = [make_run(root, "m", "v1", 1, [rec("D01", "성취"), rec("M20", "감정 전환")], eval_sha1=eval_sha1)]
+    return write_manifest(root, runs)
+
+
+def test_dev_rejects_split_from_other_eval_set(tmp_path, capsys):
+    from llm_eval.devscore import main
+
+    cand = _manifest_dir(tmp_path / "cand", "e1")
+    base = _manifest_dir(tmp_path / "base", "e1")
+    code = main(["dev", "--manifest", str(cand), "--baseline-manifest", str(base),
+                 "--baseline-combo", "anthropic/m/v1", "--split-file", str(_split(tmp_path, "other"))])  # fmt: skip
+    assert code == 1
+    assert "다른 평가셋" in capsys.readouterr().out
+
+
+def test_dev_accepts_split_matching_results_not_default_file(tmp_path):
+    # 결과와 분할이 같은 평가셋(e1)이면, 지금 저장소의 평가셋 파일과 달라도 계산한다.
+    from llm_eval.devscore import main
+
+    cand = _manifest_dir(tmp_path / "cand", "e1")
+    base = _manifest_dir(tmp_path / "base", "e1")
+    code = main(["dev", "--manifest", str(cand), "--baseline-manifest", str(base),
+                 "--baseline-combo", "anthropic/m/v1", "--split-file", str(_split(tmp_path, "e1"))])  # fmt: skip
+    assert code == 0
+
+
+def test_holdout_checks_manifests_next_to_merged(tmp_path, capsys):
+    from llm_eval.devscore import main
+
+    cand = _manifest_dir(tmp_path / "cand", "e1")
+    base = _manifest_dir(tmp_path / "base", "e2")
+    for d in (cand.parent, base.parent):
+        (d / "merged.jsonl").write_text("", encoding="utf-8")
+    code = main(["holdout", "--final-merged", str(cand.parent / "merged.jsonl"), "--final-combo", "c",
+                 "--baseline-merged", str(base.parent / "merged.jsonl"), "--baseline-combo", "m",
+                 "--split-file", str(_split(tmp_path, "e1"))])  # fmt: skip
+    assert code == 1
+    assert "다른 평가셋" in capsys.readouterr().out

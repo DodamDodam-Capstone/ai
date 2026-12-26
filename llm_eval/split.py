@@ -72,6 +72,23 @@ def write_split(path: Path, eval_path: Path, *, seed: int) -> dict:
     return data
 
 
+def read_split(path: Path) -> dict:
+    """분할 파일을 평가셋 대조 없이 읽는다. 대조는 check_split_eval 로 한다."""
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def check_split_eval(split: dict, eval_sha1s: list[str], where: str) -> None:
+    """분할을 만든 평가셋이 결과들의 평가셋과 같은지 확인한다.
+
+    Raises:
+        ValueError: 하나라도 다를 때. where(분할 파일 경로)를 담아서.
+    """
+    if any(sha != split["eval_sha1"] for sha in eval_sha1s):
+        raise ValueError(
+            f"분할 파일({where})은 결과와 다른 평가셋으로 만들었습니다. 같은 평가셋의 분할을 쓰세요"
+        )
+
+
 def load_split(path: Path, eval_path: Path = DEFAULT_EVAL_SET) -> dict:
     """분할 파일을 읽는다.
 

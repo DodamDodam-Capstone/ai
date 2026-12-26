@@ -136,6 +136,10 @@ def main(argv: list[str] | None = None, *, engine_factory=build_llm) -> int:
         종료 코드 (0 정상, 1 설정 오류 또는 성공 0건, 2 한도 초과로 중단).
     """
     args = _parser().parse_args(argv)
+    if args.provider != "anthropic" and (args.thinking or args.effort):
+        # OpenAI 어댑터는 이 인자를 버린다. 받으면 지정한 조건과 다른 결과가 조용히 쌓인다.
+        print("--thinking, --effort 는 anthropic 에서만 씁니다. OpenAI 는 --reasoning-effort 를 쓰세요.")
+        return 1
     model = args.model or os.environ.get("LLM_MODEL") or None
     if not model:
         print("모델명이 없습니다. 인자나 LLM_MODEL 로 지정하세요.")

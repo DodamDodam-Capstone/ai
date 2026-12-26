@@ -101,3 +101,31 @@ def test_v2_keeps_safety_rules(word):
 def test_v2_keeps_memory_sections():
     for sec in ("[방금까지 나눈 이야기]", "[아이 정보]", "[지난 대화]", "[아이 메모]"):
         assert sec in PERSONA_V2
+
+
+def _must_keep_lines(text: str) -> list[str]:
+    # 판단 순서 1번에도 "[반드시 지킬 것]" 글자가 있어, 줄 전체가 절 제목인 곳에서 자른다.
+    body = text.split("\n[반드시 지킬 것]\n", 1)[1]
+    return [line.strip() for line in body.splitlines() if line.strip().startswith("- ")]
+
+
+# v2 에서 문장을 덧붙인 v1 규칙: 원래 문장의 앞부분이 그대로 있어야 한다.
+V2_EXTENDED = {
+    "아이가 도담이하고만 놀겠다고 해도 그대로 맞장구치지 않습니다.":
+        "아이가 도담이하고만 놀겠다고 해도 그대로 맞장구치거나",
+}
+
+
+def test_v2_keeps_every_v1_must_keep_rule():
+    """v1 의 [반드시 지킬 것] 규칙이 v2 의 같은 절에 한 줄도 빠짐없이 있어야 한다.
+
+    페르소나 보완 이슈에서 v2 를 고치다 규칙 한 줄이 빠지는 것을 막는다.
+    """
+    v2_lines = _must_keep_lines(PERSONA_V2)
+    v2_text = "\n".join(v2_lines)
+    for line in _must_keep_lines(PERSONA_V1):
+        expected = line
+        for old, new in V2_EXTENDED.items():
+            if line.endswith(old):
+                expected = line[: -len(old)] + new
+        assert expected in v2_text, f"v2 에 빠진 규칙: {line}"

@@ -23,7 +23,7 @@ from pathlib import Path
 from llm_eval.compare import Item, build_items, judge_cost
 from llm_eval.judge import AUTO, JUDGMENTS_FILE, read_judgments
 from llm_eval.manifest import load_manifest
-from llm_eval.split import DEFAULT_SPLIT, PINNED_DEV, load_split
+from llm_eval.split import DEFAULT_SPLIT, PINNED_DEV, check_split_eval, read_split
 
 BASELINE_MANIFEST = Path("llm_eval/results/scrum214/manifest.json")
 BASELINE_MERGED = Path("llm_eval/results/scrum214/merged.jsonl")
@@ -162,10 +162,25 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI 본체. 분할 파일은 결과(매니페스트)의 평가셋과 대조한다.
+
+    지금 저장소의 평가셋 파일과 대조하지 않는 이유: 평가셋이 나중에 바뀌어도 그때의 결과와
+    분할은 그대로 다시 계산할 수 있어야 하고, 다른 평가셋으로 만든 결과를 이 분할로 세면 안 된다.
+    holdout 은 merged.jsonl 옆의 manifest.json 으로 평가셋을 확인한다.
+
+    Returns:
+        종료 코드 (0 정상, 1 분할·매니페스트 오류 또는 기준선 조합 없음).
+    """
     args = _parser().parse_args(argv)
     try:
-        split = load_split(args.split_file)
-    except (ValueError, OSError) as e:
+        split = read_split(args.split_file)
+        if args.cmd == "holdout":
+            paths = [args.final_merged.parent / "manifest.json", args.baseline_merged.parent / "manifest.json"]
+        else:
+            paths = [args.manifest, args.baseline_manifest]
+        manifests = [load_manifest(p) for p in paths]
+        check_split_eval(split, [m.eval_sha1 for m in manifests], str(args.split_file))
+    except (ValueError, OSError, KeyError) as e:
         print(f"분할 파일을 쓸 수 없습니다: {e}")
         return 1
 
@@ -181,10 +196,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     dev = set(split["dev"])
-    m = load_manifest(args.manifest)
+    m, bm = manifests
     judgments = read_judgments(m.root / JUDGMENTS_FILE)
     scores = dev_scores(build_items(m, judgments), dev)
-    bm = load_manifest(args.baseline_manifest)
     base = dev_scores(build_items(bm, read_judgments(bm.root / JUDGMENTS_FILE)), dev)
     if args.baseline_combo not in base:
         print(f"기준선 조합이 없습니다: {args.baseline_combo}")
@@ -197,7 +211,6 @@ def main(argv: list[str] | None = None) -> int:
     (m.root / DEVSCORE_FILE).write_text(table, encoding="utf-8")
     print(table)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
