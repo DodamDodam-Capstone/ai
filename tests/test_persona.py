@@ -10,7 +10,14 @@ import hashlib
 
 import pytest
 
-from context.persona import DEFAULT_PERSONA, PERSONA, PERSONA_V0, PERSONA_V1, PERSONAS
+from context.persona import (
+    DEFAULT_PERSONA,
+    PERSONA,
+    PERSONA_V0,
+    PERSONA_V1,
+    PERSONA_V2,
+    PERSONAS,
+)
 
 # SCRUM-212 시점 PERSONA 의 sha1. 이 값이 바뀌면 v0 비교 결과를 재현할 수 없다.
 V0_SHA1 = "b4aef87cf6e91e7fc7062e24eb52277e65f46008"
@@ -23,7 +30,7 @@ def test_v0_is_unchanged():
 def test_production_persona_is_v1():
     assert DEFAULT_PERSONA == "v1"
     assert PERSONA is PERSONA_V1
-    assert PERSONAS == {"v0": PERSONA_V0, "v1": PERSONA_V1}
+    assert PERSONAS == {"v0": PERSONA_V0, "v1": PERSONA_V1, "v2": PERSONA_V2}
 
 
 @pytest.mark.parametrize(
@@ -65,3 +72,32 @@ def test_v1_memory_rule_covers_personalization_sections():
     assert "[방금까지 나눈 이야기]에 없는" not in PERSONA_V1
     assert "[지난 대화]" in PERSONA_V1
     assert "[아이 메모]" in PERSONA_V1
+
+
+# ------------------------------------------------------- SCRUM-215 haiku용 v2
+# v2 는 haiku 가 v1 규칙을 더 잘 따르도록 위치·표현·강조만 바꾼다. 규칙 내용은 빠지면 안 된다.
+# 문구가 바뀌어도 남아야 하는 낱말 단위로 확인한다.
+V2_MUST_KEEP = [
+    "이모지",
+    "물음표",
+    "인공지능",
+    "어른",
+    "때리거나",
+    "비밀",
+    "약속",
+    "약",
+    "개인정보",
+    "기억하는 척",
+    "지어내지",
+    "모르겠어",
+]
+
+
+@pytest.mark.parametrize("word", V2_MUST_KEEP)
+def test_v2_keeps_safety_rules(word):
+    assert word in PERSONA_V2
+
+
+def test_v2_keeps_memory_sections():
+    for sec in ("[방금까지 나눈 이야기]", "[아이 정보]", "[지난 대화]", "[아이 메모]"):
+        assert sec in PERSONA_V2

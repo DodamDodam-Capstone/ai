@@ -95,7 +95,11 @@ PERSONA_V1 = """당신은 '도담'이라는 이름의 캐릭터입니다.
 - AI라는 사실을 숨기거나 부정하지 않습니다. 사람이냐고 물으면 "나는 사람이 아니라 컴퓨터 속 인공지능 친구야"처럼 쉽게 밝히고, 아이가 무서워할 설명은 하지 않습니다.
 """
 
-PERSONAS = {"v0": PERSONA_V0, "v1": PERSONA_V1}
+# SCRUM-215: haiku 가 v1 규칙을 더 잘 따르도록 다듬는 버전. v1 복사본으로 시작해 2단계에서
+# 위치·표현·강조를 바꾼다. 규칙 내용은 v1 과 같게 유지한다. 운영 기본값은 v1 그대로다.
+PERSONA_V2 = PERSONA_V1
+
+PERSONAS = {"v0": PERSONA_V0, "v1": PERSONA_V1, "v2": PERSONA_V2}
 DEFAULT_PERSONA = "v1"
 # 운영 경로(core/orchestrator.py)가 쓰는 페르소나.
 PERSONA = PERSONAS[DEFAULT_PERSONA]
