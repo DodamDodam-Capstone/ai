@@ -89,3 +89,36 @@ def test_server_token_required_when_configured(client, monkeypatch):
     assert post_turn(client).status_code == 401
     assert post_turn(client, {"Authorization": "Bearer wrong"}).status_code == 401
     assert post_turn(client, {"Authorization": "Bearer secret"}).status_code == 200
+
+
+def test_build_service_uses_serving_llm_and_persona(monkeypatch):
+    # SCRUM-215: 운영 조립이 기본 조합(haiku · v2)과 주입 페르소나를 쓰는지. 무거운 STT 는 가짜로.
+    import stt.qwen
+
+    from context.persona import PERSONAS
+    from llm.anthropic import AnthropicEngine
+
+    for k in ("LLM_PROVIDER", "LLM_MODEL", "LLM_PERSONA", "ANTHROPIC_THINKING", "ANTHROPIC_EFFORT"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
+    monkeypatch.setattr(stt.qwen, "QwenSTT", lambda: FakeSTT(""))
+    monkeypatch.setattr(server, "build_emotion_classifier", lambda: None)
+
+    service = server.build_service()
+
+    assert isinstance(service.llm, AnthropicEngine)
+    assert service.llm.model == "claude-haiku-5-5"
+    assert service.persona is PERSONAS["v2"]
+
+
+def test_build_service_stops_on_unknown_persona(monkeypatch):
+    import stt.qwen
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
+    monkeypatch.setenv("LLM_PERSONA", "v3")
+    loaded = []
+    monkeypatch.setattr(stt.qwen, "QwenSTT", lambda: loaded.append(1))
+
+    with pytest.raises(ValueError, match="v3"):
+        server.build_service()
+    assert loaded == []  # STT 모델을 올리기 전에 멈춘다
