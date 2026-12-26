@@ -226,7 +226,7 @@ class _RecordingChecker(SafetyChecker):
 
 
 class _StagedLLM(LLMEngine):
-    """LLM 예외를 StageError 로 바꾼다."""
+    """LLM 예외와 호출 실패 결과를 StageError 로 바꾼다."""
 
     def __init__(self, inner: LLMEngine, progress: _Progress):
         self.inner = inner
@@ -239,6 +239,11 @@ class _StagedLLM(LLMEngine):
             result = await self.inner.generate(**kwargs)
         except Exception as e:
             raise StageError("LLM", "GENERATION_FAILED", repr(e)) from e
+        # Anthropic·OpenAI 어댑터는 시간 초과·429·키 오류를 예외 대신 error 로 돌려준다(평가 기록용).
+        # 그대로 두면 오케스트레이터가 빈 답을 고정 문장으로 바꿔 성공으로 나가므로 여기서 실패로 돌린다.
+        # 벤더 거절(blocked_by_vendor)은 실패가 아니라 차단이라 그대로 둔다.
+        if getattr(result, "error", None):
+            raise StageError("LLM", "GENERATION_FAILED", f"error={result.error}")
         # 다음은 출력 안전 검사
         self._progress.stage = "SAFETY"
         return result
