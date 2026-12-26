@@ -102,4 +102,5 @@ def test_summarize_rows_percentiles_and_regen():
     assert s["text_ready_ms"]["one_call"]["p50"] == 1000.0
     assert s["text_ready_ms"]["regenerated"]["p50"] == 2000.0
     assert s["first_llm_ttft_ms"]["p50"] == 500.0
-    assert s["llm_wall_ms"]["p50"] == 995.0  # 모든 호출(재생성 포함)
+    assert s["llm_wall_ms"]["p50"] == 990.0  # 모든 호출 990, 990, 1000 (재생성 포함)
+    assert s["llm_wall_ms"]["n"] == 3
