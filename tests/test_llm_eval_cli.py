@@ -8,6 +8,7 @@ import shlex
 import pytest
 
 from core.interfaces import LLMEngine, LLMResult
+from llm_eval.dataset import DEFAULT_EVAL_SET, eval_set_version
 from llm_eval.run import main
 
 
@@ -73,7 +74,7 @@ def test_cli_runs_only_selected(tmp_path):
     assert [r["case_id"] for r in lines(jsonl[0])] == ["D01", "M01"]
     assert build.calls == [("openai", "m1", {"max_retries": 0})]
     m = json.loads(meta[0].read_text(encoding="utf-8"))
-    assert m["eval_set"]["version"] == "v1.0.0"
+    assert m["eval_set"]["version"] == eval_set_version(DEFAULT_EVAL_SET)
     assert m["checkers"] == {"input": ["rule_v1"], "output": ["rule_v1", "readability_v1"]}
     assert len(m["runs"]) == 1
     s = json.loads(summary[0].read_text(encoding="utf-8"))

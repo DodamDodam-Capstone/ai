@@ -331,3 +331,9 @@ def test_server_error_recorded_and_continues(tmp_path):
     p = tmp_path / "r.jsonl"
     run(Scripted("fake_a", {"그냥 들어 줘.": config_failed(500)}), p)
     assert len(records(p)) == 3
+
+
+def test_candidate_models_priced():
+    """SCRUM-214 후보 두 모델은 단가가 있어야 턴당 비용을 비교할 수 있다."""
+    assert PRICING["claude-haiku-5-5"] == (0.10, 0.50)
+    assert PRICING["gpt-5.4-mini"] == (0.75, 4.50)
