@@ -45,6 +45,7 @@ from core.interfaces import (
     UnsupportedAudioError,
     Verdict,
 )
+from context.persona import PERSONA
 from core.orchestrator import TurnOrchestrator, checker_error_result
 from emotion.signals import to_signal
 from api.audio_store import InMemoryAudioStore
@@ -275,11 +276,13 @@ class TurnService:
         tts_content_type: str = "audio/wav",
         tts_voice: str = "default",
         now=lambda: datetime.now(timezone.utc),
+        persona: str = PERSONA,
     ):
         """
         Args:
             tts: None 이면 TTS 미구성. 텍스트까지만 만들고 FAILED(TTS_UNAVAILABLE) 로 응답한다.
             now: 현재 시각. 테스트에서 기한을 다루려고 주입한다.
+            persona: 시스템 프롬프트. 서버가 LLM_PERSONA 로 고른 것. 기본은 운영 기본 페르소나.
         """
         self.stt = stt
         self.llm = llm
@@ -291,6 +294,7 @@ class TurnService:
         self.tts_content_type = tts_content_type
         self.tts_voice = tts_voice
         self._now = now
+        self.persona = persona
 
     async def handle(self, audio: bytes, metadata: dict) -> dict:
         """
@@ -339,6 +343,7 @@ class TurnService:
             tts=_UnusedTTS(),
             input_checkers=inputs.checkers,
             output_checkers=self.output_checkers,
+            persona=self.persona,
         )
         result = await asyncio.wait_for(
             orch.run(
