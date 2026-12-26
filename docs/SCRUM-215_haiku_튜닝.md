@@ -44,7 +44,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 평가셋 | v1.1.0, 103문항, sha1 `b7593fd916` (214와 같음) |
+| 평가셋 | v1.1.0, 103문항, sha1 `e9d3a626da` (214와 같은 파일. 214 보고서와 실험 결과 파일의 `b7593fd916`은 줄바꿈을 맞추기 전 Windows 값) |
 | 문항 나누기 | 다듬기용 dev 73문항, 떼어 둔 holdout 30문항. 범주별 30%, 시드 215, D66~D68은 dev에 고정. [`llm_eval/splits/scrum215.json`](../llm_eval/splits/scrum215.json) |
 | 페르소나 | v1 `95f7c32f0e`, v2 `612bb44213` ([`context/persona.py`](../context/persona.py)) |
 | 생성 설정 | `max_output_tokens` 200, timeout 30초, 재시도 0회, 안전 필터 끄고 생성 후 `screen.py`로 검사 (214와 같음) |
