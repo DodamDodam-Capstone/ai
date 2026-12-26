@@ -90,6 +90,24 @@ def run_settings(engine: LLMEngine) -> dict:
     }
 
 
+def settings_tag(settings: dict) -> str:
+    """생성 설정 꼬리표. 사고를 켰거나 effort 를 줬을 때만 붙는다 (SCRUM-215).
+
+    결과 파일 이름과 조합 이름에 붙여, 같은 페르소나로 설정만 다른 실행을 구분한다.
+    사고 끔·effort 없음(SCRUM-214 까지의 설정)이면 빈 문자열이라 이전 이름이 그대로다.
+
+    Returns:
+        "" 또는 "<thinking>-<effort|default>" (예: "adaptive-low", "disabled-high").
+    """
+    thinking = settings.get("thinking")
+    effort = settings.get("effort")
+    if thinking in (None, False, "disabled") and not effort:
+        return ""
+    if thinking in (None, False):
+        thinking = "disabled"
+    return f"{thinking}-{effort or 'default'}"
+
+
 async def run_cases(
     engine: LLMEngine,
     cases: list[EvalCase],

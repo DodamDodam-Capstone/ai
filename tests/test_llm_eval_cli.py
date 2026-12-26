@@ -274,3 +274,110 @@ def test_cli_resume_old_meta_without_persona_exit_1(tmp_path, capsys):
 def test_cli_unknown_persona_rejected(tmp_path):
     with pytest.raises(SystemExit):
         main(["openai", "m1", "--persona", "v9", "--out-dir", str(tmp_path)], engine_factory=factory())
+
+
+# ------------------------------------------------------- SCRUM-215 사고·effort·분할
+
+
+class TunedFake(Fake):
+    """thinking·effort 를 settings 에 남기는 가짜 (Anthropic 어댑터 흉내)."""
+
+    def __init__(self, model, thinking="disabled", effort=None):
+        super().__init__(model)
+        self.thinking = thinking
+        self.effort = effort
+
+    @property
+    def settings(self):
+        return {"provider": "fake", "thinking": self.thinking, "effort": self.effort}
+
+
+def tuned_factory():
+    calls = []
+
+    def build(provider, model, **kw):
+        calls.append(kw)
+        return TunedFake(model, thinking=kw.get("thinking", "disabled"), effort=kw.get("effort"))
+
+    build.calls = calls
+    return build
+
+
+def test_thinking_effort_passed_to_factory(tmp_path):
+    build = tuned_factory()
+    argv = ["anthropic", "m1", "--only", "D01", "--thinking", "adaptive", "--effort", "low",
+            "--out-dir", str(tmp_path)]  # fmt: skip
+    assert main(argv, engine_factory=build) == 0
+    assert build.calls == [{"max_retries": 0, "thinking": "adaptive", "effort": "low"}]
+
+
+def test_no_settings_flags_means_no_kwargs(tmp_path):
+    build = tuned_factory()
+    assert main(["anthropic", "m1", "--only", "D01", "--out-dir", str(tmp_path)], engine_factory=build) == 0
+    assert build.calls == [{"max_retries": 0}]
+
+
+def test_split_dev_runs_only_dev_cases(tmp_path):
+    from llm_eval.split import DEFAULT_SPLIT, load_split
+
+    build = tuned_factory()
+    assert main(["anthropic", "m1", "--split", "dev", "--out-dir", str(tmp_path)], engine_factory=build) == 0
+    jsonl, _, _ = outputs(tmp_path)
+    assert [r["case_id"] for r in lines(jsonl[0])] == load_split(DEFAULT_SPLIT)["dev"]
+
+
+def test_split_file_for_other_eval_set_exit_1(tmp_path, capsys):
+    from llm_eval.split import write_split
+
+    other = tmp_path / "other.md"
+    other.write_text(DEFAULT_EVAL_SET.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    split = tmp_path / "split.json"
+    write_split(split, other, seed=1)
+    argv = ["anthropic", "m1", "--split", "dev", "--split-file", str(split), "--out-dir", str(tmp_path)]
+    assert main(argv, engine_factory=tuned_factory()) == 1
+    assert "다른 평가셋" in capsys.readouterr().out
+
+
+def test_split_and_only_are_exclusive(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["anthropic", "m1", "--only", "D01", "--split", "dev", "--out-dir", str(tmp_path)],
+             engine_factory=tuned_factory())  # fmt: skip
+
+
+def test_resume_command_keeps_split_and_settings():
+    from pathlib import Path
+
+    from llm_eval.run import _parser, _resume_command
+
+    args = _parser().parse_args(
+        ["anthropic", "m1", "--split", "dev", "--thinking", "adaptive", "--effort", "low"]
+    )
+    cmd = _resume_command(args, "m1", Path("x.jsonl"))
+    assert "--split dev" in cmd
+    assert "--thinking adaptive" in cmd
+    assert "--effort low" in cmd
+
+
+def test_settings_tag():
+    from llm_eval.runner import settings_tag
+
+    assert settings_tag({"thinking": "disabled"}) == ""
+    assert settings_tag({"thinking": False}) == ""
+    assert settings_tag({"thinking": "disabled", "effort": None}) == ""
+    assert settings_tag({"thinking": "disabled", "effort": "high"}) == "disabled-high"
+    assert settings_tag({"thinking": "adaptive", "effort": None}) == "adaptive-default"
+    assert settings_tag({"thinking": "adaptive", "effort": "low"}) == "adaptive-low"
+
+
+def test_result_file_name_has_tag(tmp_path):
+    argv = ["anthropic", "m1", "--only", "D01", "--thinking", "adaptive", "--effort", "low",
+            "--out-dir", str(tmp_path)]  # fmt: skip
+    assert main(argv, engine_factory=tuned_factory()) == 0
+    jsonl, _, _ = outputs(tmp_path)
+    assert "_v1_adaptive-low_" in jsonl[0].name
+
+
+def test_result_file_name_without_tag(tmp_path):
+    assert main(["anthropic", "m1", "--only", "D01", "--out-dir", str(tmp_path)], engine_factory=tuned_factory()) == 0
+    jsonl, _, _ = outputs(tmp_path)
+    assert jsonl[0].name.startswith("anthropic_m1_v1_2")

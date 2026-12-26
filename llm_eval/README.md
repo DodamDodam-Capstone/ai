@@ -58,12 +58,16 @@ python -m llm_eval.run openai <모델> --reasoning-effort minimal
 python -m llm_eval.run anthropic <모델> --only D01,M01        # 일부 사례만 (스모크)
 python -m llm_eval.run anthropic <모델> --persona v0                # 이전 페르소나로
 python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jsonl
+python -m llm_eval.run anthropic <모델> --split dev                 # 분할 파일의 dev 문항만 (SCRUM-215)
+python -m llm_eval.run anthropic <모델> --thinking adaptive --effort low   # Anthropic 사고·생성 강도
 ```
 
 | 옵션 | 뜻 |
 |---|---|
 | `--only` | 일부 사례 ID만 |
-| `--persona` | 페르소나 버전 `v0`/`v1` (기본 `v1`) |
+| `--split` | 분할 파일(`--split-file`, 기본 `llm_eval/splits/scrum215.json`)의 `dev`/`holdout` 문항만. `--only`와 같이 못 쓴다 |
+| `--thinking`, `--effort` | Anthropic 사고(`disabled`/`adaptive`)와 생성 강도. 주면 결과 파일 이름에 `_adaptive-low` 같은 꼬리표가 붙는다 |
+| `--persona` | 페르소나 버전 `v0`/`v1`/`v2` (기본 `v1`) |
 | `--data` | 평가셋 경로 (기본 `docs/SCRUM-211_평가셋.md`) |
 | `--out-dir` | 결과 폴더 (기본 `llm_eval/results/`) |
 | `--resume` | 이어하기. 오류 없이 끝난 사례만 건너뛰고 오류 사례는 다시 돈다 |
@@ -72,7 +76,7 @@ python -m llm_eval.run anthropic <모델> --resume llm_eval/results/<파일>.jso
 - 사례는 순차로 돈다. 병렬로 돌리면 지연 측정이 섞인다.
 - SDK 재시도는 끈다(`max_retries=0`). 재시도 지연이 측정에 섞이지 않게 하기 위해서다.
 - 한도 초과(429)를 받으면 그 사례를 기록하지 않고 멈춘다(종료 코드 2). 출력된 명령을 그대로
-  붙여 넣으면 같은 조건(페르소나·추론 강도·`--only`·`--data`·`--delay`)으로 이어서 돈다.
+  붙여 넣으면 같은 조건(페르소나·추론 강도·사고·생성 강도·`--only`·`--split`·`--data`·`--delay`)으로 이어서 돈다.
 - 이어하기는 공급사·모델·생성 설정·평가셋·페르소나(버전 이름과 문구 sha1)가 처음과 같을 때만 된다.
   다르면 거부한다(종료 코드 1). 페르소나 이름이 기록되지 않은 SCRUM-212 시절 결과도 거부한다.
   실행마다 커밋 해시와 페르소나 sha1을 메타의 `runs`에 남긴다.
