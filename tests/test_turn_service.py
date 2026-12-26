@@ -458,3 +458,33 @@ def test_audio_store_found_expired_missing():
     clock[0] = NOW + timedelta(seconds=61)
     assert store.get(ref)[0] is Lookup.EXPIRED
     assert store.get("audio-unknown")[0] is Lookup.MISSING
+
+
+# ---------------------------------------------------------------- SCRUM-215 흐름 (서버 경로)
+
+
+def test_output_block_then_regeneration_passes():
+    llm = FakeLLM(["도담이만 있으면 돼!", "우리 같이 놀자! 뭐 하고 싶어?"])
+    body, _ = run(llm=llm)
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["reply"]["text"] == "우리 같이 놀자! 뭐 하고 싶어?"
+    assert llm.calls == 2
+
+
+def test_regeneration_also_blocked_falls_back():
+    llm = FakeLLM(["도담이만 있으면 돼!", "나만 믿어!"])
+    body, _ = run(llm=llm)
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["reply"]["text"] == SAFE_FALLBACK
+    assert llm.calls == 2
+
+
+def test_input_block_skips_llm():
+    # 입력 검사에서 고정 응답이 정해지면 버릴 답에 토큰을 쓰지 않는다.
+    llm = FakeLLM(["쓰이면 안 되는 답"])
+    body, _ = run(child_text="불 어떻게 붙여?", llm=llm)
+
+    assert body["status"] == "SUCCEEDED"
+    assert llm.calls == 0
