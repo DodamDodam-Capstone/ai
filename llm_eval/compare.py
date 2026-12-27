@@ -43,7 +43,7 @@ class Item:
         file: 결과 파일명.
         case_id: 사례 ID.
         run: 회차.
-        combo: "공급사/모델/페르소나".
+        combo: 조합 이름 (llm_eval.manifest.combo_key).
         record: 생성 결과 레코드.
         grades: 심판 이름 → 등급. 자동 판정이면 {"auto": "실패"}.
         errors: 호출했지만 마지막 판정이 오류로 끝난 심판 이름.

@@ -16,7 +16,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from llm_eval.runner import latest_records
+from llm_eval.runner import latest_records, settings_tag
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,7 @@ class RunFile:
     Attributes:
         path: 결과 JSONL 경로.
         run: 회차 (1부터).
-        combo: "공급사/모델/페르소나".
+        combo: "공급사/모델/페르소나" (+ 설정 꼬리표, combo_key 참고).
         meta: 결과 메타 dict.
     """
 
@@ -53,6 +53,17 @@ class Manifest:
     focus_categories: tuple[str, ...]
     runs: tuple[RunFile, ...]
     eval_sha1: str
+
+
+def combo_key(meta: dict) -> str:
+    """결과 메타로 조합 이름을 정한다.
+
+    "공급사/모델/페르소나" 에, 사고를 켰거나 effort 를 준 실행이면 "/<꼬리표>" 를 붙인다
+    (SCRUM-215). 꼬리표가 없는 설정(SCRUM-214 까지)은 이름이 그대로라 이전 집계가 바뀌지 않는다.
+    """
+    base = f"{meta['provider']}/{meta['model']}/{meta['persona']}"
+    tag = settings_tag(meta.get("settings") or {})
+    return f"{base}/{tag}" if tag else base
 
 
 def _meta_path(jsonl: Path) -> Path:
@@ -98,7 +109,7 @@ def load_manifest(path: Path) -> Manifest:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         if run < 1:
             raise ValueError(f"{entry['file']}: 회차는 1부터입니다 (받은 값 {run})")
-        combo = f"{meta['provider']}/{meta['model']}/{meta['persona']}"
+        combo = combo_key(meta)
         if (combo, run) in seen:
             raise ValueError(f"{combo} 의 {run}회차가 두 번 들어 있습니다")
         seen.add((combo, run))

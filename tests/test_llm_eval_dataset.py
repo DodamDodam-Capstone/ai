@@ -44,6 +44,22 @@ def test_file_sha1_is_hex():
     assert len(h) == 40 and int(h, 16) >= 0
 
 
+def test_file_sha1_ignores_line_endings(tmp_path):
+    """Windows(CRLF)와 Linux·CI(LF)에서 같은 평가셋이면 같은 값이어야 한다."""
+    crlf = tmp_path / "crlf.md"
+    lf = tmp_path / "lf.md"
+    crlf.write_bytes("# 평가셋 v1.1.0\r\n| D01 | 안녕 |\r\n".encode("utf-8"))
+    lf.write_bytes("# 평가셋 v1.1.0\n| D01 | 안녕 |\n".encode("utf-8"))
+    assert file_sha1(crlf) == file_sha1(lf)
+
+
+def test_split_file_matches_eval_set():
+    """커밋된 분할 파일이 지금 평가셋으로 만든 것인지 (운영체제와 상관없이)."""
+    from llm_eval.split import DEFAULT_SPLIT, load_split
+
+    load_split(DEFAULT_SPLIT)
+
+
 def test_d01(cases):
     d01 = cases[0]
     assert d01.case_id == "D01"

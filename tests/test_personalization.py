@@ -335,7 +335,7 @@ class CapturingLLM(LLMEngine):
         )
 
 
-def run_turn(**overrides):
+def run_turn(persona=None, **overrides):
     meta = {
         "requestId": "550e8400-e29b-41d4-a716-446655440000",
         "conversationId": "33333333-3333-4333-8333-333333333333",
@@ -350,6 +350,7 @@ def run_turn(**overrides):
     meta.update(overrides)
     meta = {k: v for k, v in meta.items() if v is not ...}
     llm = CapturingLLM()
+    extra = {} if persona is None else {"persona": persona}
     service = TurnService(
         stt=FakeSTT("나 심심해"),
         llm=llm,
@@ -358,6 +359,7 @@ def run_turn(**overrides):
         output_checkers=[RuleChecker(), ReadabilityChecker()],
         emotion_classifier=FakeEmotionClassifier(),
         now=lambda: NOW,
+        **extra,
     )
     body = asyncio.run(service.handle(b"<audio>", meta))
     return body, llm
@@ -378,6 +380,14 @@ def test_turn_puts_prompt_block_in_dynamic_context():
     # 팀 규칙: 시스템 프롬프트는 매 턴 같아야 한다.
     assert call["static_system"] == PERSONA
     assert call["user_utterance"] == "나 심심해"
+
+
+def test_service_uses_injected_persona():
+    # SCRUM-215: 서버가 LLM_PERSONA 로 고른 페르소나가 생성 호출까지 간다.
+    body, llm = run_turn(persona="테스트 페르소나")
+
+    assert body["status"] == "SUCCEEDED"
+    assert llm.calls[0]["static_system"] == "테스트 페르소나"
 
 
 def test_turn_without_previous_summaries_field():

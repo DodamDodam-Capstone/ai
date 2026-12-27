@@ -21,8 +21,10 @@ GET /health
 
 엔진은 서버 시작 시 한 번 만든다. Qwen3-ASR 로딩에 수십 초가 걸린다.
 감정 분류기는 models/model/ 의 학습 모델을 쓴다. 가중치가 없으면 규칙 기반으로 내려간다.
-필요한 환경변수: GEMINI_API_KEY (선택: GEMINI_MODEL, QWEN_ASR_MODEL, AI_SERVER_TOKEN,
-EMOTION_MODEL_DIR).
+LLM 과 페르소나는 환경변수로 고른다 (api/llm_config.py). 비우면 SCRUM-215 에서 잰
+anthropic / claude-haiku-5-5 / v2 로 뜬다. 평가하지 않은 조합이면 경고 로그를 남긴다.
+필요한 환경변수: 고른 공급사의 API 키 (기본은 ANTHROPIC_API_KEY).
+선택: LLM_PROVIDER, LLM_MODEL, LLM_PERSONA, QWEN_ASR_MODEL, AI_SERVER_TOKEN, EMOTION_MODEL_DIR.
 TTS 엔진은 아직 없어서 응답은 FAILED(TTS_UNAVAILABLE)로 나간다. stt·reply 는 실린다.
 """
 
@@ -48,13 +50,18 @@ _service: TurnService | None = None
 
 def build_service() -> TurnService:
     # 무거운 import 는 서버를 띄울 때만 한다.
-    from llm.gemini import GeminiEngine
+    from api.llm_config import build_serving_llm, ensure_api_logging
+    from context.persona import PERSONAS
     from safety.checkers import ReadabilityChecker, RuleChecker
     from stt.qwen import QwenSTT
 
+    # STT 모델 로딩(수십 초) 전에 LLM 설정 오류를 먼저 드러낸다.
+    ensure_api_logging()
+    llm, persona = build_serving_llm()
     return TurnService(
         stt=QwenSTT(),
-        llm=GeminiEngine(),
+        llm=llm,
+        persona=PERSONAS[persona],
         tts=None,
         input_checkers=[RuleChecker()],
         output_checkers=[RuleChecker(), ReadabilityChecker()],

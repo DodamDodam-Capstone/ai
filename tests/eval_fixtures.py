@@ -51,9 +51,11 @@ def make_run(
     provider: str = "anthropic",
     eval_sha1: str = "e1",
     persona_sha1: str | None = None,
+    settings: dict | None = None,
+    suffix: str = "",
 ) -> dict:
-    """결과 JSONL 과 메타를 쓰고 매니페스트 항목을 돌려준다."""
-    name = f"{provider}_{model}_{persona}_r{run}"
+    """결과 JSONL 과 메타를 쓰고 매니페스트 항목을 돌려준다. settings 를 주면 메타에 넣는다."""
+    name = f"{provider}_{model}_{persona}{suffix}_r{run}"
     jsonl = root / f"{name}.jsonl"
     rows = [{**r, "provider": provider, "model": model, "persona": persona} for r in recs]
     jsonl.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
@@ -65,6 +67,8 @@ def make_run(
         "eval_set": {"path": "x.md", "sha1": eval_sha1, "version": "v1.1.0"},
         "runs": [],
     }
+    if settings is not None:
+        meta["settings"] = settings
     (root / f"{name}_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     return {"file": f"{name}.jsonl", "run": run}
 

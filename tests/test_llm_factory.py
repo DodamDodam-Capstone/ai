@@ -8,7 +8,7 @@ import dataclasses
 import pytest
 
 from llm.anthropic import AnthropicEngine
-from llm.factory import PROVIDERS, build_llm
+from llm.factory import DEFAULT_MODEL, DEFAULT_PROVIDER, PROVIDERS, build_llm
 from llm.openai import OpenAIEngine
 from tests.llm_fakes import (
     anthropic_client,
@@ -26,6 +26,8 @@ _ENV = (
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "OPENAI_REASONING_EFFORT",
+    "ANTHROPIC_THINKING",
+    "ANTHROPIC_EFFORT",
 )
 
 
@@ -122,3 +124,68 @@ def test_switching_providers_same_interface():
     assert [f.name for f in dataclasses.fields(r1)] == [f.name for f in dataclasses.fields(r2)]
     assert set(r1.raw) == set(r2.raw)
     assert r1.error is None and r2.error is None
+
+
+# ------------------------------------------------------- SCRUM-215 사고·effort
+
+
+def test_anthropic_reads_thinking_effort_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_THINKING", "adaptive")
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "low")
+    e = build_llm("anthropic", "c1", client=object())
+    assert e.settings["thinking"] == "adaptive"
+    assert e.settings["effort"] == "low"
+
+
+def test_anthropic_kwargs_override_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "low")
+    e = build_llm("anthropic", "c1", client=object(), effort="high")
+    assert e.settings["effort"] == "high"
+
+
+def test_anthropic_empty_env_means_default(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_THINKING", "")
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "")
+    e = build_llm("anthropic", "c1", client=object())
+    assert e.settings["thinking"] == "disabled"
+    assert e.settings["effort"] is None
+
+
+def test_openai_ignores_anthropic_settings():
+    e = build_llm("openai", "m1", client=object(), thinking="adaptive", effort="low")
+    assert isinstance(e, OpenAIEngine)
+    assert "thinking" not in e.settings and "effort" not in e.settings
+
+
+# ------------------------------------------------------- SCRUM-215 운영 기본 조합
+
+
+def test_defaults_to_operating_combo(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
+    e = build_llm()
+    assert isinstance(e, AnthropicEngine)
+    assert e.model == DEFAULT_MODEL == "claude-haiku-5-5"
+    assert DEFAULT_PROVIDER == "anthropic"
+    assert e.settings["thinking"] == "disabled"
+    assert e.settings["effort"] is None
+
+
+def test_empty_provider_env_means_default(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "")
+    monkeypatch.setenv("LLM_MODEL", "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
+    assert build_llm().model == DEFAULT_MODEL
+
+
+def test_env_model_overrides_default(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "claude-x")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
+    assert build_llm().model == "claude-x"
+
+
+def test_default_model_not_used_for_other_provider(monkeypatch):
+    # openai 만 고르고 모델을 빠뜨리면 haiku 로 새지 않고 멈춘다.
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "dummy")
+    with pytest.raises(ValueError, match="LLM_MODEL"):
+        build_llm()

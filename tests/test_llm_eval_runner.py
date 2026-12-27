@@ -237,10 +237,10 @@ def test_persona_v0_selects_old_prompt(tmp_path):
     assert {r["persona"] for r in records(tmp_path / "r.jsonl")} == {"v0"}
 
 
-def test_default_persona_is_v1(tmp_path):
+def test_default_persona_is_v2(tmp_path):
     e = Scripted("fake_a", {})
     run(e, tmp_path / "r.jsonl")
-    assert {r["persona"] for r in records(tmp_path / "r.jsonl")} == {"v1"}
+    assert {r["persona"] for r in records(tmp_path / "r.jsonl")} == {"v2"}
 
 
 def test_meta_records_persona(tmp_path):

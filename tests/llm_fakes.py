@@ -117,9 +117,12 @@ def anthropic_message(
     cache_read=10,
     thinking_tokens=None,
     model="c1-2026-01-01",
+    thinking_block=None,
 ):
-    """Messages API 의 최종 Message 를 흉내 낸 객체."""
+    """Messages API 의 최종 Message 를 흉내 낸 객체. thinking_block 이 있으면 사고 블록을 앞에 둔다."""
     blocks = [SimpleNamespace(type="text", text=text)] if text else []
+    if thinking_block is not None:
+        blocks.insert(0, SimpleNamespace(type="thinking", thinking=thinking_block, signature="sig"))
     return SimpleNamespace(
         content=blocks,
         stop_reason=stop_reason,

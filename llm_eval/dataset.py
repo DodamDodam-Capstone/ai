@@ -120,5 +120,9 @@ def eval_set_version(path: Path = DEFAULT_EVAL_SET) -> str:
 
 
 def file_sha1(path: Path) -> str:
-    """파일 내용의 sha1. 이어하기 때 평가셋이 바뀌었는지 확인하는 데 쓴다."""
-    return hashlib.sha1(Path(path).read_bytes()).hexdigest()
+    """파일 내용의 sha1. 이어하기 때 평가셋이 바뀌었는지 확인하는 데 쓴다.
+
+    줄바꿈은 LF 로 맞춘 뒤 해시한다. git 은 LF 로 저장하지만 Windows 작업 폴더에는
+    CRLF 로 풀리므로, 그대로 해시하면 같은 평가셋이 운영체제마다 다른 값이 된다.
+    """
+    return hashlib.sha1(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
