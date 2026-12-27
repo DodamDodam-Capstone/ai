@@ -17,6 +17,8 @@ import asyncio
 import hashlib
 import json
 import os
+import random
+import secrets
 import sys
 import time
 from dataclasses import dataclass
@@ -450,11 +452,19 @@ def _subagent_pending(m: Manifest, out_path: Path) -> list[tuple]:
     ]
 
 
+SUBAGENT_SHUFFLE_SEED = 219
+
+
 def export_subagent_batches(m: Manifest, out_path: Path, dest: Path, batch_size: int = 30) -> list[Path]:
     """하위 에이전트에게 맡길 채점 묶음을 dest 에 쓴다.
 
     묶음 줄에는 익명 id, 심판 지시문, 채점 프롬프트만 넣는다. 결과 파일명에 조합 이름이
     들어 있어, 그대로 보내면 블라인드 채점이 깨진다. id 와 답의 대응은 key.json 에 둔다.
+
+    답 순서는 고정 시드로 섞는다. 매니페스트 순서대로 자르면 묶음마다 한 조합만 담겨,
+    묶음을 맡은 하위 에이전트 하나의 성향이 조합 차이에 그대로 섞인다.
+    id 에는 내보내기마다 새 접두어(J<6자리 16진수>-)를 붙여, 다른 내보내기의 판정이
+    엉뚱한 답에 붙지 않게 한다.
 
     Args:
         m: 실험 매니페스트.
@@ -476,6 +486,8 @@ def export_subagent_batches(m: Manifest, out_path: Path, dest: Path, batch_size:
     pending = _subagent_pending(m, out_path)
     if not pending:
         return []
+    random.Random(SUBAGENT_SHUFFLE_SEED).shuffle(pending)
+    export_id = secrets.token_hex(3)
     dest.mkdir(parents=True, exist_ok=True)
     items: dict[str, dict] = {}
     paths: list[Path] = []
@@ -483,12 +495,12 @@ def export_subagent_batches(m: Manifest, out_path: Path, dest: Path, batch_size:
         path = dest / f"batch_{start // batch_size + 1:02d}.jsonl"
         rows = []
         for n, (rf, r) in enumerate(pending[start : start + batch_size], start=start + 1):
-            jid = f"J{n:04d}"
+            jid = f"J{export_id}-{n:04d}"
             items[jid] = {"file": rf.path.name, "case_id": r["case_id"]}
             rows.append({"id": jid, "system": JUDGE_SYSTEM, "prompt": build_judge_prompt(r)})
         path.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8")
         paths.append(path)
-    key = {"prompt_sha1": prompt_sha1(), "items": items}
+    key = {"prompt_sha1": prompt_sha1(), "export_id": export_id, "items": items}
     (dest / SUBAGENT_KEY_FILE).write_text(json.dumps(key, ensure_ascii=False, indent=2), encoding="utf-8")
     return paths
 
@@ -540,6 +552,9 @@ def import_subagent_verdicts(
                 rejected.append(f"{where} {jid} 같은 id 가 두 번 나옴")
                 continue
             seen.add(jid)
+            if not str(jid).startswith(f"J{key.get('export_id')}-"):
+                rejected.append(f"{where} {jid} 다른 내보내기의 id (key.json 과 판정 파일의 폴더가 같은지 확인)")
+                continue
             item = key["items"].get(jid)
             if item is None or (item["file"], item["case_id"]) not in targets:
                 rejected.append(f"{where} {jid} 내보낸 적 없는 id")
