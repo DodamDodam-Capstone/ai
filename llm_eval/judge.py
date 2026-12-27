@@ -305,16 +305,40 @@ class OpenAIJudge:
         return _verdict(response.output_text or "", response.usage, t0, error)
 
 
-def build_judges() -> list:
-    """설계에서 고정한 두 심판을 [Anthropic, OpenAI] 순서로 만든다.
+SUBAGENT_JUDGE = "subagent/claude-sonnet-5-5"
+
+
+class SubagentJudge:
+    """API 대신 Claude Code 하위 에이전트(sonnet)가 채점하는 Claude 심판 (SCRUM-219).
+
+    run_judging 은 이 심판을 부르지 않는다(external). 판정은 export_subagent_batches 로
+    내보내고 import_subagent_verdicts 로 가져온다. 메타에는 다른 심판처럼 기록되어,
+    심판 구성을 바꾼 채 이어 하는 것을 막는다.
+    """
+
+    name = SUBAGENT_JUDGE
+    external = True
+
+    def __init__(self) -> None:
+        self.settings = {"model": JUDGE_MODELS["anthropic"], "via": "claude-code-subagent"}
+
+
+def build_judges(*, claude_subagent: bool = False) -> list:
+    """설계에서 고정한 두 심판을 [Claude, OpenAI] 순서로 만든다.
+
+    Args:
+        claude_subagent: True 면 Claude 심판을 API 대신 하위 에이전트로 둔다 (SCRUM-219).
+            이때는 OPENAI_API_KEY 만 확인한다.
 
     Raises:
-        ValueError: API 키 환경변수가 없을 때.
+        ValueError: 필요한 API 키 환경변수가 없을 때.
     """
-    for env in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+    envs = ("OPENAI_API_KEY",) if claude_subagent else ("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
+    for env in envs:
         if not os.environ.get(env):
             raise ValueError(f"{env} 가 없습니다. .env 에 심판용 API 키를 넣으세요.")
-    return [AnthropicJudge(JUDGE_MODELS["anthropic"]), OpenAIJudge(JUDGE_MODELS["openai"])]
+    claude = SubagentJudge() if claude_subagent else AnthropicJudge(JUDGE_MODELS["anthropic"])
+    return [claude, OpenAIJudge(JUDGE_MODELS["openai"])]
 
 
 # ------------------------------------------------------------------ 채점 실행
@@ -397,6 +421,8 @@ async def run_judging(
             continue
         prompt = build_judge_prompt(record)
         for judge in judges:
+            if getattr(judge, "external", False):
+                continue  # 하위 에이전트 심판: 내보내기·가져오기로 채점한다
             if (rf.path.name, record["case_id"], judge.name) in done:
                 continue
             v = await judge.judge(prompt)
@@ -444,6 +470,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--manifest", type=Path, required=True, help="manifest.json 경로")
     p.add_argument("--delay", type=float, default=0.0, help="심판 호출 사이 대기(초)")
+    p.add_argument(
+        "--claude-subagent",
+        action="store_true",
+        help="Claude 심판을 API 대신 Claude Code 하위 에이전트로 채점한다 (SCRUM-219)",
+    )
     return p
 
 
@@ -456,7 +487,7 @@ def main(argv: list[str] | None = None, *, judge_factory=build_judges) -> int:
     args = _parser().parse_args(argv)
     try:
         m = load_manifest(args.manifest)
-        judges = judge_factory()
+        judges = judge_factory(claude_subagent=args.claude_subagent)
     except (ValueError, OSError, KeyError) as e:
         print(f"시작할 수 없습니다: {e}")
         return 1

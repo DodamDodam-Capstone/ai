@@ -292,7 +292,7 @@ def test_server_error_recorded_and_continues(tmp_path):
 
 
 def stub_factory(*judges):
-    return lambda: list(judges)
+    return lambda **kw: list(judges)
 
 
 def test_judge_cli_writes_meta_and_judgments(tmp_path):
@@ -331,3 +331,42 @@ def test_judge_cli_bad_manifest_exit_1(tmp_path):
     a = make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])
     path = write_manifest(tmp_path, [a, {**a}])
     assert main(["--manifest", str(path)], judge_factory=stub_factory(Stub("a"))) == 1
+
+
+# ------------------------------------------------------- SCRUM-219 하위 에이전트 심판
+from llm_eval.judge import SUBAGENT_JUDGE, SubagentJudge  # noqa: E402
+
+
+def test_build_judges_subagent_needs_only_openai_key(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    judges = build_judges(claude_subagent=True)
+    assert [j.name for j in judges] == [SUBAGENT_JUDGE, "openai/gpt-5.4"]
+    assert SUBAGENT_JUDGE == "subagent/claude-sonnet-5-5"
+    assert judges[0].settings == {"model": "claude-sonnet-5-5", "via": "claude-code-subagent"}
+
+
+def test_build_judges_subagent_still_needs_openai_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        build_judges(claude_subagent=True)
+
+
+def test_run_judging_skips_external_judge(tmp_path):
+    m = one_run(tmp_path, [rec("D01", "성취"), rec("D02", "성취", empty_reply=True, reply="")])
+    out = tmp_path / "judgments.jsonl"
+    b = Stub("b")
+    asyncio.run(run_judging(m, [SubagentJudge(), b], out_path=out))
+    assert sorted((r["case_id"], r["judge"]) for r in lines(out)) == [("D01", "b"), ("D02", "auto")]
+    assert b.calls == 1
+
+
+def test_cli_rejects_switching_subagent_mode(tmp_path, capsys):
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+
+    def factory(*, claude_subagent=False):
+        return [SubagentJudge(), Stub("b")] if claude_subagent else [Stub("a"), Stub("b")]
+
+    assert main(["--manifest", str(path)], judge_factory=factory) == 0
+    assert main(["--manifest", str(path), "--claude-subagent"], judge_factory=factory) == 1
+    assert "판정 조건" in capsys.readouterr().out
