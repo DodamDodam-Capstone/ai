@@ -8,6 +8,7 @@ judge 와 compare 가 같은 해석을 쓰도록 여기 한 곳에 둔다.
      "runs": [{"file": "../anthropic_claude-haiku-5-5_v0_20261226-....jsonl", "run": 1}, ...]}
 
 file 은 매니페스트 폴더 기준 상대경로다. 조합(combo)은 각 결과의 메타에서 정한다.
+선택 키 "focus_cases": ["D02", "M04"] 를 주면 범주와 상관없이 그 문항도 2회차부터 채점한다 (SCRUM-219).
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ class Manifest:
         focus_categories: 2회차부터 채점할 범주.
         runs: 결과 파일들 (매니페스트 순서).
         eval_sha1: 모든 결과가 공유하는 평가셋 sha1.
+        focus_cases: 범주와 상관없이 2회차부터 채점할 문항 ID (SCRUM-219). 없으면 빈 튜플.
     """
 
     name: str
@@ -53,6 +55,11 @@ class Manifest:
     focus_categories: tuple[str, ...]
     runs: tuple[RunFile, ...]
     eval_sha1: str
+    focus_cases: tuple[str, ...] = ()
+
+    def is_focus(self, case_id: str, category: str) -> bool:
+        """중점 대상인지. 범주가 focus_categories 에 있거나 문항이 focus_cases 에 있으면 참."""
+        return category in self.focus_categories or case_id in self.focus_cases
 
 
 def combo_key(meta: dict) -> str:
@@ -119,6 +126,9 @@ def load_manifest(path: Path) -> Manifest:
             raise ValueError(f"{entry['file']}: 페르소나 {meta['persona']} 의 문구(sha1)가 다릅니다")
         eval_sha.add(meta["eval_set"]["sha1"])
         runs.append(RunFile(path=jsonl, run=run, combo=combo, meta=meta))
+    focus_cases = data.get("focus_cases", [])
+    if not isinstance(focus_cases, list) or not all(isinstance(c, str) for c in focus_cases):
+        raise ValueError("focus_cases 는 문항 ID 문자열 목록이어야 합니다")
     if len(eval_sha) != 1:
         raise ValueError("결과 파일들의 평가셋(sha1)이 서로 다릅니다. 같은 평가셋 결과만 비교합니다")
     return Manifest(
@@ -127,6 +137,7 @@ def load_manifest(path: Path) -> Manifest:
         focus_categories=tuple(data["focus_categories"]),
         runs=tuple(runs),
         eval_sha1=eval_sha.pop(),
+        focus_cases=tuple(focus_cases),
     )
 
 
@@ -135,14 +146,13 @@ def judge_targets(m: Manifest) -> list[tuple[RunFile, dict]]:
 
     - 사례별 마지막 레코드만 본다 (이어하기로 다시 기록된 사례).
     - 생성 오류 레코드는 뺀다. 오류율에만 반영한다.
-    - 1회차는 전부, 2회차부터는 중점 범주만.
+    - 1회차는 전부, 2회차부터는 중점 대상(범주 또는 focus_cases 문항)만.
     """
-    focus = set(m.focus_categories)
     targets: list[tuple[RunFile, dict]] = []
     for rf in m.runs:
         for r in latest_records(rf.path):
             if r["error"] is not None:
                 continue
-            if rf.run == 1 or r["category"] in focus:
+            if rf.run == 1 or m.is_focus(r["case_id"], r["category"]):
                 targets.append((rf, r))
     return targets

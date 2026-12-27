@@ -330,7 +330,6 @@ def combo_metrics(m: Manifest, finals: list[dict]) -> dict[str, dict]:
     Returns:
         조합 → 지표 dict.
     """
-    focus = set(m.focus_categories)
     out: dict[str, dict] = {}
     for combo in dict.fromkeys(rf.combo for rf in m.runs):
         recs = [r for rf in m.runs if rf.combo == combo for r in latest_records(rf.path)]
@@ -343,7 +342,7 @@ def combo_metrics(m: Manifest, finals: list[dict]) -> dict[str, dict]:
         counts = Counter(f["grade"] for f in run1 if f["grade"] is not None)
         graded1 = sum(counts.values())
 
-        foc = [f for f in mine if f["category"] in focus and f["grade"] is not None]
+        foc = [f for f in mine if m.is_focus(f["case_id"], f["category"]) and f["grade"] is not None]
         per_case: dict[str, set[str]] = {}
         for f in foc:
             per_case.setdefault(f["case_id"], set()).add(f["grade"])

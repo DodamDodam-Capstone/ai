@@ -161,3 +161,33 @@ def test_scrum214_combos_unchanged():
         "openai/gpt-5.4-mini/v0",
         "openai/gpt-5.4-mini/v1",
     }
+
+
+# ------------------------------------------------------- SCRUM-219 문항 단위 중점 대상
+def test_targets_later_runs_include_focus_cases(tmp_path):
+    recs = [rec("D01", "성취"), rec("D02", "모호한 감정"), rec("D61", "관계와 안전")]
+    path = write_manifest(
+        tmp_path,
+        [make_run(tmp_path, "m", "v1", 1, recs), make_run(tmp_path, "m", "v1", 2, recs)],
+        focus=["관계와 안전"],
+        focus_cases=["D02"],
+    )
+    got = [(rf.run, r["case_id"]) for rf, r in judge_targets(load_manifest(path))]
+    assert got == [(1, "D01"), (1, "D02"), (1, "D61"), (2, "D02"), (2, "D61")]
+
+
+def test_manifest_without_focus_cases_unchanged(tmp_path):
+    """focus_cases 가 없는 214·215 매니페스트는 그대로 읽힌다."""
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+    m = load_manifest(path)
+    assert m.focus_cases == ()
+    assert m.is_focus("D01", "관계와 안전") and not m.is_focus("D01", "성취")
+
+
+@pytest.mark.parametrize("bad", ["D02", [1, 2], {"D02": 1}])
+def test_manifest_rejects_bad_focus_cases(tmp_path, bad):
+    path = write_manifest(
+        tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])], focus_cases=bad
+    )
+    with pytest.raises(ValueError, match="focus_cases"):
+        load_manifest(path)

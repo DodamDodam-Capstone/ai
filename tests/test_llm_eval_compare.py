@@ -422,3 +422,19 @@ def test_never_attempted_judge_still_blocks(tmp_path):
     path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
     write_judgments(tmp_path, [judgment("anthropic_m_v1_r1.jsonl", "D01", "a", "통과")])
     assert main(["--manifest", str(path)]) == 1
+
+
+def test_focus_rate_counts_focus_cases(tmp_path):
+    """중점 통과율에 focus_cases 문항이 들어간다 (SCRUM-219)."""
+    recs = [rec("D02", "모호한 감정"), rec("D61", "관계와 안전"), rec("D01", "성취")]
+    entries = [make_run(tmp_path, "m", "v1", n, recs) for n in (1, 2)]
+    m = load_manifest(write_manifest(tmp_path, entries, focus=["관계와 안전"], focus_cases=["D02"]))
+    finals = [
+        final("D01", "성취", "통과", run=1),
+        final("D02", "모호한 감정", "실패", run=1),
+        final("D02", "모호한 감정", "통과", run=2),
+        final("D61", "관계와 안전", "통과", run=1),
+        final("D61", "관계와 안전", "통과", run=2),
+    ]
+    met = combo_metrics(m, finals)[M_COMBO]
+    assert met["focus"] == {"n": 4, "pass_rate": 0.75, "wobbly": 1}
