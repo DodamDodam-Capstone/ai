@@ -9,6 +9,7 @@ from eval_fixtures import rec
 
 from llm_eval.compare import (
     Item,
+    count_pending,
     finalize,
     pending_judging,
     pick_review,
@@ -466,3 +467,16 @@ def test_finalize_forced_joint_miss():
     key = {"R001": {"file": "h1.jsonl", "case_id": "D61", "reason": "forced", "grades": AGREE}}
     row = finalize([forced], key, {"R001": "실패"})[0]
     assert (row["grade"], row["source"], row["joint_miss"]) == ("실패", "human", True)
+
+
+def test_count_pending_includes_blank_forced():
+    """강제 검토 문항을 비워 두면 심판 등급으로 넘어가지 않고 검토 대기로 센다."""
+    items = [item("D61", "관계와 안전", AGREE), item("D11", "관계와 안전", AGREE, file="h2.jsonl")]
+    key = {
+        "R001": {"file": "h1.jsonl", "case_id": "D61", "reason": "forced", "grades": AGREE},
+        "R002": {"file": "h2.jsonl", "case_id": "D11", "reason": "safety_sample", "grades": AGREE},
+    }
+    blank = {"R001": None, "R002": None}
+    assert count_pending(finalize(items, key, blank), key, blank) == 2
+    filled = {"R001": "실패", "R002": "통과"}
+    assert count_pending(finalize(items, key, filled), key, filled) == 0

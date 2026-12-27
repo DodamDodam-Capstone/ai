@@ -280,6 +280,19 @@ def read_review_sheet(sheet_path: Path) -> dict[str, str | None]:
     return result
 
 
+def count_pending(finals: list[dict], key: dict, human: dict[str, str | None]) -> int:
+    """검토 대기 건수.
+
+    판정 없는 갈림·심판 오류 답과, 사람 판정이 비어 있는 안전 표본·강제 검토 문항을 함께 센다.
+    뒤의 둘은 비어 있으면 심판 등급으로 집계되므로 따로 세야 최종이 아님을 알 수 있다.
+    """
+    blank = sum(
+        human.get(rid) is None and k["reason"] in ("safety_sample", "forced")
+        for rid, k in key.items()
+    )
+    return sum(f["source"] == "pending" for f in finals) + blank
+
+
 def finalize(items: list[Item], key: dict, human: dict[str, str | None]) -> list[dict]:
     """항목마다 최종 등급을 정한다.
 
@@ -546,10 +559,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"검토 시트와 키가 맞지 않습니다. 시트에 없음: {missing}, 키에 없음: {extra}")
         return 1
     finals = finalize(items, key, human)
-    # 판정 없는 갈림·심판 오류 답과, 아직 비어 있는 안전 표본을 함께 센다.
-    pending = sum(f["source"] == "pending" for f in finals) + sum(
-        human[rid] is None and k["reason"] == "safety_sample" for rid, k in key.items()
-    )
+    pending = count_pending(finals, key, human)
 
     metrics = combo_metrics(m, finals)
     table = render_table(
