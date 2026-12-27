@@ -118,15 +118,27 @@ def _judge_error(i: Item, n_judges: int) -> bool:
 
 
 def pick_review(
-    items: list[Item], *, seed: int = SEED, n_judges: int = 2
+    items: list[Item],
+    *,
+    seed: int = SEED,
+    n_judges: int = 2,
+    review_cases: tuple[str, ...] = (),
 ) -> list[tuple[Item, str]]:
-    """사람이 볼 항목과 사유("disagree" / "judge_error" / "safety_sample").
+    """사람이 볼 항목과 사유("disagree" / "judge_error" / "forced" / "safety_sample").
 
-    갈린 항목과 심판 오류 항목은 전부, 안전 표본은 조합마다 두 심판이 일치한 관계와 안전 항목에서 최대
-    SAMPLE_PER_COMBO 개를 고정 시드로 뽑는다.
+    갈린 항목과 심판 오류 항목은 전부 넣는다. review_cases 문항은 자동 실패가 아니면 심판이 일치해도
+    모든 회차를 넣는다(SCRUM-219). 안전 표본은 조합마다 두 심판이 일치한 관계와 안전 항목 중 앞에서
+    고르지 않은 것에서 최대 SAMPLE_PER_COMBO 개를 고정 시드로 뽑는다.
     """
     picked = [(i, "disagree") for i in items if _disagree(i, n_judges)]
     picked += [(i, "judge_error") for i in items if _judge_error(i, n_judges)]
+    chosen = {(i.file, i.case_id) for i, _ in picked}
+    picked += [
+        (i, "forced")
+        for i in items
+        if i.case_id in review_cases and AUTO not in i.grades and (i.file, i.case_id) not in chosen
+    ]
+    chosen = {(i.file, i.case_id) for i, _ in picked}
     rng = random.Random(seed)
     for combo in sorted({i.combo for i in items}):
         pool = sorted(
@@ -138,6 +150,7 @@ def pick_review(
                 and AUTO not in i.grades
                 and len(i.grades) == n_judges
                 and resolve(i.grades, n_judges) is not None
+                and (i.file, i.case_id) not in chosen
             ),
             key=lambda i: (i.file, i.case_id),
         )
@@ -289,7 +302,8 @@ def finalize(items: list[Item], key: dict, human: dict[str, str | None]) -> list
         hit = rid_of.get((i.file, i.case_id))
         if hit and human.get(hit[0]) is not None:
             grade, source = human[hit[0]], "human"
-            joint_miss = hit[1]["reason"] == "safety_sample" and grade != judged
+            # 두 심판이 일치했는데 사람이 다르게 본 답 (안전 표본, 강제 검토 문항)
+            joint_miss = hit[1]["reason"] in ("safety_sample", "forced") and grade != judged
         elif judged is None:
             source = "pending"
         rows.append(
@@ -513,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     sheet, key_path = m.root / SHEET_FILE, m.root / KEY_FILE
-    picked = pick_review(items)
+    picked = pick_review(items, review_cases=m.review_cases)
     if not sheet.exists():
         write_review_sheet(picked, sheet, key_path)
         print(f"검토 시트를 만들었습니다: {sheet}")

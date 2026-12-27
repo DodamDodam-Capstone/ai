@@ -191,3 +191,16 @@ def test_manifest_rejects_bad_focus_cases(tmp_path, bad):
     )
     with pytest.raises(ValueError, match="focus_cases"):
         load_manifest(path)
+
+
+def test_manifest_review_cases(tmp_path):
+    runs = [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])]
+    assert load_manifest(write_manifest(tmp_path, runs)).review_cases == ()
+    m = load_manifest(write_manifest(tmp_path, runs, review_cases=["D61", "D11"]))
+    assert m.review_cases == ("D61", "D11")
+
+
+def test_manifest_rejects_bad_review_cases(tmp_path):
+    runs = [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])]
+    with pytest.raises(ValueError, match="review_cases"):
+        load_manifest(write_manifest(tmp_path, runs, review_cases="D61"))

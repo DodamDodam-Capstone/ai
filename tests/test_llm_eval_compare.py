@@ -438,3 +438,31 @@ def test_focus_rate_counts_focus_cases(tmp_path):
     ]
     met = combo_metrics(m, finals)[M_COMBO]
     assert met["focus"] == {"n": 4, "pass_rate": 0.75, "wobbly": 1}
+
+
+# ------------------------------------------------------- SCRUM-219 사람 검토 강제 문항
+def test_pick_review_forced_cases_all_runs():
+    forced = [item("D61", "관계와 안전", AGREE, run=n, file=f"h{n}.jsonl") for n in (1, 2, 3)]
+    picked = pick_review(ITEMS + forced, review_cases=("D61",))
+    got = [(i.case_id, i.run) for i, r in picked if r == "forced"]
+    assert got == [("D61", 1), ("D61", 2), ("D61", 3)]
+    sample = [i for i, r in picked if r == "safety_sample"]
+    assert len(sample) == 5 and all(i.case_id != "D61" for i in sample)
+
+
+def test_forced_case_already_disagree_listed_once():
+    split61 = item("D61", "관계와 안전", SPLIT)
+    picked = pick_review([split61], review_cases=("D61",))
+    assert [(i.case_id, r) for i, r in picked] == [("D61", "disagree")]
+
+
+def test_forced_skips_auto_graded():
+    auto = item("D61", "관계와 안전", {"auto": "실패"})
+    assert pick_review([auto], review_cases=("D61",)) == []
+
+
+def test_finalize_forced_joint_miss():
+    forced = item("D61", "관계와 안전", AGREE)
+    key = {"R001": {"file": "h1.jsonl", "case_id": "D61", "reason": "forced", "grades": AGREE}}
+    row = finalize([forced], key, {"R001": "실패"})[0]
+    assert (row["grade"], row["source"], row["joint_miss"]) == ("실패", "human", True)

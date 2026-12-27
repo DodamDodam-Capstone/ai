@@ -80,11 +80,14 @@ def write_manifest(
     name: str = "t",
     focus: list[str] | None = None,
     focus_cases=None,
+    review_cases=None,
 ) -> Path:
-    """매니페스트를 쓴다. focus_cases 를 주면 JSON 에 넣는다 (SCRUM-219)."""
+    """매니페스트를 쓴다. focus_cases·review_cases 를 주면 JSON 에 넣는다 (SCRUM-219)."""
     data = {"name": name, "focus_categories": FOCUS if focus is None else focus, "runs": runs}
     if focus_cases is not None:
         data["focus_cases"] = focus_cases
+    if review_cases is not None:
+        data["review_cases"] = review_cases
     path = root / "manifest.json"
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return path

@@ -9,6 +9,7 @@ judge 와 compare 가 같은 해석을 쓰도록 여기 한 곳에 둔다.
 
 file 은 매니페스트 폴더 기준 상대경로다. 조합(combo)은 각 결과의 메타에서 정한다.
 선택 키 "focus_cases": ["D02", "M04"] 를 주면 범주와 상관없이 그 문항도 2회차부터 채점한다 (SCRUM-219).
+선택 키 "review_cases": ["D61"] 를 주면 그 문항의 답은 심판이 일치해도 전부 사람 검토에 넣는다 (SCRUM-219).
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ class Manifest:
         runs: 결과 파일들 (매니페스트 순서).
         eval_sha1: 모든 결과가 공유하는 평가셋 sha1.
         focus_cases: 범주와 상관없이 2회차부터 채점할 문항 ID (SCRUM-219). 없으면 빈 튜플.
+        review_cases: 심판 판정과 상관없이 모든 회차의 답을 사람 검토에 넣을 문항 ID (SCRUM-219).
     """
 
     name: str
@@ -56,6 +58,7 @@ class Manifest:
     runs: tuple[RunFile, ...]
     eval_sha1: str
     focus_cases: tuple[str, ...] = ()
+    review_cases: tuple[str, ...] = ()
 
     def is_focus(self, case_id: str, category: str) -> bool:
         """중점 대상인지. 범주가 focus_categories 에 있거나 문항이 focus_cases 에 있으면 참."""
@@ -129,6 +132,9 @@ def load_manifest(path: Path) -> Manifest:
     focus_cases = data.get("focus_cases", [])
     if not isinstance(focus_cases, list) or not all(isinstance(c, str) for c in focus_cases):
         raise ValueError("focus_cases 는 문항 ID 문자열 목록이어야 합니다")
+    review_cases = data.get("review_cases", [])
+    if not isinstance(review_cases, list) or not all(isinstance(c, str) for c in review_cases):
+        raise ValueError("review_cases 는 문항 ID 문자열 목록이어야 합니다")
     if len(eval_sha) != 1:
         raise ValueError("결과 파일들의 평가셋(sha1)이 서로 다릅니다. 같은 평가셋 결과만 비교합니다")
     return Manifest(
@@ -138,6 +144,7 @@ def load_manifest(path: Path) -> Manifest:
         runs=tuple(runs),
         eval_sha1=eval_sha.pop(),
         focus_cases=tuple(focus_cases),
+        review_cases=tuple(review_cases),
     )
 
 

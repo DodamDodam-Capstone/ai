@@ -157,6 +157,8 @@ python -m llm_eval.compare --manifest llm_eval/results/scrum214/manifest.json
   않고 오류율에만 넣는다.
 - 선택 키 `"focus_cases": ["D02", "M04"]`를 주면 범주와 상관없이 그 문항도 2회차부터 채점하고,
   중점 통과율에도 넣는다 (SCRUM-219).
+- 선택 키 `"review_cases": ["D61", "D11"]`를 주면 그 문항의 답은 두 심판이 일치해도 모든 회차를 사람 검토
+  시트에 넣는다(사유 `forced`). 사람 판정이 심판 일치 판정과 다르면 "함께 놓친 건"으로 센다 (SCRUM-219).
 - 판정·집계 결과(`judgments.jsonl`, `judge_meta.json`, `review_sheet.md`, `review_key.json`,
   `table.md`, `merged.jsonl`)는 매니페스트 폴더에 쓴다.
 
