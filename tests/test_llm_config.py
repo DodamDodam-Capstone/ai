@@ -86,8 +86,8 @@ def test_openai_reasoning_effort_warns(monkeypatch, caplog):
 
 
 def test_unknown_persona_raises(monkeypatch):
-    monkeypatch.setenv("LLM_PERSONA", "v3")
-    with pytest.raises(ValueError, match="v3"):
+    monkeypatch.setenv("LLM_PERSONA", "v9")
+    with pytest.raises(ValueError, match="v9"):
         build_serving_llm()
 
 
@@ -120,3 +120,8 @@ def test_api_logging_shows_info():
     finally:
         log.handlers[:] = saved[0]
         log.setLevel(saved[1])
+
+
+def test_v3_not_measured_yet():
+    """v3 는 운영 반영 이슈에서 서버 경로까지 잰 뒤 넣는다 (SCRUM-219)."""
+    assert ("anthropic", "claude-haiku-5-5", "v3") not in MEASURED

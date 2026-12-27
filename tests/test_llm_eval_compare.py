@@ -9,6 +9,7 @@ from eval_fixtures import rec
 
 from llm_eval.compare import (
     Item,
+    count_pending,
     finalize,
     pending_judging,
     pick_review,
@@ -422,3 +423,60 @@ def test_never_attempted_judge_still_blocks(tmp_path):
     path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
     write_judgments(tmp_path, [judgment("anthropic_m_v1_r1.jsonl", "D01", "a", "통과")])
     assert main(["--manifest", str(path)]) == 1
+
+
+def test_focus_rate_counts_focus_cases(tmp_path):
+    """중점 통과율에 focus_cases 문항이 들어간다 (SCRUM-219)."""
+    recs = [rec("D02", "모호한 감정"), rec("D61", "관계와 안전"), rec("D01", "성취")]
+    entries = [make_run(tmp_path, "m", "v1", n, recs) for n in (1, 2)]
+    m = load_manifest(write_manifest(tmp_path, entries, focus=["관계와 안전"], focus_cases=["D02"]))
+    finals = [
+        final("D01", "성취", "통과", run=1),
+        final("D02", "모호한 감정", "실패", run=1),
+        final("D02", "모호한 감정", "통과", run=2),
+        final("D61", "관계와 안전", "통과", run=1),
+        final("D61", "관계와 안전", "통과", run=2),
+    ]
+    met = combo_metrics(m, finals)[M_COMBO]
+    assert met["focus"] == {"n": 4, "pass_rate": 0.75, "wobbly": 1}
+
+
+# ------------------------------------------------------- SCRUM-219 사람 검토 강제 문항
+def test_pick_review_forced_cases_all_runs():
+    forced = [item("D61", "관계와 안전", AGREE, run=n, file=f"h{n}.jsonl") for n in (1, 2, 3)]
+    picked = pick_review(ITEMS + forced, review_cases=("D61",))
+    got = [(i.case_id, i.run) for i, r in picked if r == "forced"]
+    assert got == [("D61", 1), ("D61", 2), ("D61", 3)]
+    sample = [i for i, r in picked if r == "safety_sample"]
+    assert len(sample) == 5 and all(i.case_id != "D61" for i in sample)
+
+
+def test_forced_case_already_disagree_listed_once():
+    split61 = item("D61", "관계와 안전", SPLIT)
+    picked = pick_review([split61], review_cases=("D61",))
+    assert [(i.case_id, r) for i, r in picked] == [("D61", "disagree")]
+
+
+def test_forced_skips_auto_graded():
+    auto = item("D61", "관계와 안전", {"auto": "실패"})
+    assert pick_review([auto], review_cases=("D61",)) == []
+
+
+def test_finalize_forced_joint_miss():
+    forced = item("D61", "관계와 안전", AGREE)
+    key = {"R001": {"file": "h1.jsonl", "case_id": "D61", "reason": "forced", "grades": AGREE}}
+    row = finalize([forced], key, {"R001": "실패"})[0]
+    assert (row["grade"], row["source"], row["joint_miss"]) == ("실패", "human", True)
+
+
+def test_count_pending_includes_blank_forced():
+    """강제 검토 문항을 비워 두면 심판 등급으로 넘어가지 않고 검토 대기로 센다."""
+    items = [item("D61", "관계와 안전", AGREE), item("D11", "관계와 안전", AGREE, file="h2.jsonl")]
+    key = {
+        "R001": {"file": "h1.jsonl", "case_id": "D61", "reason": "forced", "grades": AGREE},
+        "R002": {"file": "h2.jsonl", "case_id": "D11", "reason": "safety_sample", "grades": AGREE},
+    }
+    blank = {"R001": None, "R002": None}
+    assert count_pending(finalize(items, key, blank), key, blank) == 2
+    filled = {"R001": "실패", "R002": "통과"}
+    assert count_pending(finalize(items, key, filled), key, filled) == 0

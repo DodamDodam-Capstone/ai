@@ -19,6 +19,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from core.interfaces import (
+    MAX_OUTPUT_TOKENS,
     EmotionClassifier,
     EmotionSignal,
     LLMEngine,
@@ -272,7 +273,7 @@ class TurnOrchestrator:
                     static_system=self.persona,
                     dynamic_context=dynamic,
                     user_utterance=child_text,
-                    max_output_tokens=200,
+                    max_output_tokens=MAX_OUTPUT_TOKENS,
                     thinking=False,  # 음성 턴 지연 예산 때문에 사고 비활성
                 )
                 tokens = {

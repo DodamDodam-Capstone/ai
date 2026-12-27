@@ -11,7 +11,7 @@ OpenAI 구현체 (Responses API, 스트리밍).
    completed / incomplete / failed 종료 이벤트를 직접 받는다.
 2) store=False. 응답을 OpenAI 쪽에 저장하지 않는다. 13세 미만 개인정보는 데이터 보존을
    끈 상태에서만 처리하라는 OpenAI 지침을 고려했다.
-3) 추론 모델은 추론 토큰도 max_output_tokens 에 포함된다. 상한이 200 이면 추론에 다 써서
+3) 추론 모델은 추론 토큰도 max_output_tokens 에 포함된다. 상한이 작으면 추론에 다 써서
    빈 답이 나올 수 있으므로 reasoning_effort 를 모델이 지원하는 최저값으로 둘 것.
    None 이면 reasoning 인자를 보내지 않는다 (비추론 모델은 이 인자를 거부한다).
 4) temperature 등 샘플링 인자는 보내지 않는다. 공급사 기본값으로 비교한다.
@@ -24,7 +24,7 @@ import logging
 import os
 import time
 
-from core.interfaces import LLMEngine, LLMResult
+from core.interfaces import MAX_OUTPUT_TOKENS, LLMEngine, LLMResult
 from llm.common import classify_error, error_detail, user_prompt
 
 _log = logging.getLogger(__name__)
@@ -84,7 +84,7 @@ class OpenAIEngine(LLMEngine):
         static_system: str,
         dynamic_context: str,
         user_utterance: str,
-        max_output_tokens: int = 200,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
         thinking: bool = False,
     ) -> LLMResult:
         kwargs = dict(

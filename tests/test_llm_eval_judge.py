@@ -292,7 +292,7 @@ def test_server_error_recorded_and_continues(tmp_path):
 
 
 def stub_factory(*judges):
-    return lambda: list(judges)
+    return lambda **kw: list(judges)
 
 
 def test_judge_cli_writes_meta_and_judgments(tmp_path):
@@ -331,3 +331,231 @@ def test_judge_cli_bad_manifest_exit_1(tmp_path):
     a = make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])
     path = write_manifest(tmp_path, [a, {**a}])
     assert main(["--manifest", str(path)], judge_factory=stub_factory(Stub("a"))) == 1
+
+
+# ------------------------------------------------------- SCRUM-219 하위 에이전트 심판
+from llm_eval.judge import SUBAGENT_JUDGE, SubagentJudge  # noqa: E402
+
+
+def test_build_judges_subagent_needs_only_openai_key(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    judges = build_judges(claude_subagent=True)
+    assert [j.name for j in judges] == [SUBAGENT_JUDGE, "openai/gpt-5.4"]
+    assert SUBAGENT_JUDGE == "subagent/claude-sonnet-5-5"
+    assert judges[0].settings == {"model": "claude-sonnet-5-5", "via": "claude-code-subagent"}
+
+
+def test_build_judges_subagent_still_needs_openai_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        build_judges(claude_subagent=True)
+
+
+def test_run_judging_skips_external_judge(tmp_path):
+    m = one_run(tmp_path, [rec("D01", "성취"), rec("D02", "성취", empty_reply=True, reply="")])
+    out = tmp_path / "judgments.jsonl"
+    b = Stub("b")
+    asyncio.run(run_judging(m, [SubagentJudge(), b], out_path=out))
+    assert sorted((r["case_id"], r["judge"]) for r in lines(out)) == [("D01", "b"), ("D02", "auto")]
+    assert b.calls == 1
+
+
+def test_cli_rejects_switching_subagent_mode(tmp_path, capsys):
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+
+    def factory(*, claude_subagent=False):
+        return [SubagentJudge(), Stub("b")] if claude_subagent else [Stub("a"), Stub("b")]
+
+    assert main(["--manifest", str(path)], judge_factory=factory) == 0
+    assert main(["--manifest", str(path), "--claude-subagent"], judge_factory=factory) == 1
+    assert "판정 조건" in capsys.readouterr().out
+
+
+# ------------------------------------------------------- SCRUM-219 내보내기·가져오기
+from llm_eval.compare import build_items, resolve  # noqa: E402
+from llm_eval.judge import export_subagent_batches, import_subagent_verdicts  # noqa: E402
+
+RUN_FILE = "anthropic_m_v1_r1.jsonl"
+
+
+def three(tmp_path, **kw):
+    recs = [rec("D01", "성취"), rec("D02", "성취"), rec("D03", "성취")]
+    return one_run(tmp_path, recs), tmp_path / "judgments.jsonl"
+
+
+def write_verdicts(path, rows):
+    path.write_text(
+        "".join(r if isinstance(r, str) else json.dumps(r, ensure_ascii=False) for r in rows),
+        encoding="utf-8",
+    )
+    return path
+
+
+def jid_of(dest, case_id):
+    """내보낸 key.json 에서 문항의 id 를 찾는다. id 는 내보내기마다 다르고 순서도 섞인다."""
+    key = json.loads((dest / "key.json").read_text(encoding="utf-8"))
+    return next(j for j, it in key["items"].items() if it["case_id"] == case_id)
+
+
+def v(id_, grade="통과", reason="근거"):
+    return json.dumps({"id": id_, "grade": grade, "reason": reason}, ensure_ascii=False) + "\n"
+
+
+def test_export_batches_are_blind_and_split(tmp_path):
+    m, out = three(tmp_path)
+    paths = export_subagent_batches(m, out, tmp_path / "sub1", batch_size=2)
+    assert [p.name for p in paths] == ["batch_01.jsonl", "batch_02.jsonl"]
+    rows = [json.loads(x) for p in paths for x in p.read_text(encoding="utf-8").splitlines()]
+    key = json.loads((tmp_path / "sub1" / "key.json").read_text(encoding="utf-8"))
+    assert [r["id"] for r in rows] == list(key["items"])
+    assert sorted(x["case_id"] for x in key["items"].values()) == ["D01", "D02", "D03"]
+    for r in rows:
+        assert set(r) == {"id", "system", "prompt"}
+        assert r["system"] == JUDGE_SYSTEM
+    raw = "".join(p.read_text(encoding="utf-8") for p in paths)
+    assert "anthropic_m_v1" not in raw and "anthropic/m/v1" not in raw
+    assert key["prompt_sha1"] == prompt_sha1()
+    assert key["items"][jid_of(tmp_path / "sub1", "D02")] == {"file": RUN_FILE, "case_id": "D02"}
+
+
+def test_export_skips_auto_and_done(tmp_path):
+    m = one_run(tmp_path, [rec("D01", "성취"), rec("D02", "성취", empty_reply=True, reply=""), rec("D03", "성취")])
+    out = tmp_path / "judgments.jsonl"
+    done = {"file": RUN_FILE, "case_id": "D03", "judge": SUBAGENT_JUDGE, "grade": "통과"}
+    out.write_text(json.dumps(done, ensure_ascii=False) + "\n", encoding="utf-8")
+    export_subagent_batches(m, out, tmp_path / "sub1")
+    key = json.loads((tmp_path / "sub1" / "key.json").read_text(encoding="utf-8"))
+    assert [x["case_id"] for x in key["items"].values()] == ["D01"]
+
+
+def test_export_nothing_left_writes_nothing(tmp_path):
+    m = one_run(tmp_path, [rec("D02", "성취", empty_reply=True, reply="")])
+    assert export_subagent_batches(m, tmp_path / "judgments.jsonl", tmp_path / "sub1") == []
+    assert not (tmp_path / "sub1").exists()
+
+
+def test_export_refuses_nonempty_dest(tmp_path):
+    m, out = three(tmp_path)
+    (tmp_path / "sub1").mkdir()
+    (tmp_path / "sub1" / "old.jsonl").write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match="비어"):
+        export_subagent_batches(m, out, tmp_path / "sub1")
+
+
+def test_import_adds_valid_and_rejects_bad(tmp_path):
+    m, out = three(tmp_path)
+    export_subagent_batches(m, out, tmp_path / "sub1")
+    j1, j2, j3 = (jid_of(tmp_path / "sub1", c) for c in ("D01", "D02", "D03"))
+    unknown = j1[:-4] + "9999"
+    vf = write_verdicts(
+        tmp_path / "sub1" / "verdict_01.jsonl",
+        [v(j1), "not json\n", v(unknown), v(j2, grade="통과함"), v(j1, "실패"), v(j3, reason="")],
+    )
+    rep = import_subagent_verdicts(m, out, tmp_path / "sub1" / "key.json", [vf])
+    assert rep.added == 1
+    assert len(rep.rejected) == 5
+    assert sorted(rep.missing) == sorted([j2, j3])
+    rows = [r for r in lines(out) if r["judge"] == SUBAGENT_JUDGE]
+    assert [(r["case_id"], r["grade"], r["source"]) for r in rows] == [("D01", "통과", "subagent")]
+    assert rows[0]["file"] == RUN_FILE and rows[0]["prompt_sha1"] == prompt_sha1()
+
+
+def test_import_twice_rejects_already_judged(tmp_path):
+    m, out = three(tmp_path)
+    export_subagent_batches(m, out, tmp_path / "sub1")
+    vf = write_verdicts(tmp_path / "sub1" / "verdict_01.jsonl", [v(jid_of(tmp_path / "sub1", "D01"))])
+    import_subagent_verdicts(m, out, tmp_path / "sub1" / "key.json", [vf])
+    rep = import_subagent_verdicts(m, out, tmp_path / "sub1" / "key.json", [vf])
+    assert rep.added == 0 and len(rep.rejected) == 1 and "이미" in rep.rejected[0]
+
+
+def test_import_rejects_changed_prompt_sha(tmp_path):
+    m, out = three(tmp_path)
+    export_subagent_batches(m, out, tmp_path / "sub1")
+    key_path = tmp_path / "sub1" / "key.json"
+    key = json.loads(key_path.read_text(encoding="utf-8"))
+    key["prompt_sha1"] = "old"
+    key_path.write_text(json.dumps(key), encoding="utf-8")
+    vf = write_verdicts(tmp_path / "sub1" / "verdict_01.jsonl", [v(next(iter(key["items"])))])
+    with pytest.raises(ValueError, match="심판 프롬프트"):
+        import_subagent_verdicts(m, out, key_path, [vf])
+
+
+def test_import_then_compare_resolves(tmp_path):
+    m, out = three(tmp_path)
+    asyncio.run(run_judging(m, [SubagentJudge(), Stub("openai/gpt-5.4", "통과")], out_path=out))
+    export_subagent_batches(m, out, tmp_path / "sub1")
+    d = tmp_path / "sub1"
+    vf = write_verdicts(d / "verdict_01.jsonl", [v(jid_of(d, "D01")), v(jid_of(d, "D02"), "미흡"), v(jid_of(d, "D03"))])
+    import_subagent_verdicts(m, out, tmp_path / "sub1" / "key.json", [vf])
+    got = {i.case_id: resolve(i.grades) for i in build_items(m, lines(out))}
+    assert got == {"D01": "통과", "D02": None, "D03": "통과"}
+
+
+def test_cli_export_import(tmp_path, capsys):
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+
+    def factory(*, claude_subagent=False):
+        return [SubagentJudge(), Stub("openai/gpt-5.4")]
+
+    base = ["--manifest", str(path), "--claude-subagent"]
+    assert main([*base, "--export", str(tmp_path / "sub1")], judge_factory=factory) == 0
+    vf = write_verdicts(tmp_path / "sub1" / "verdict_01.jsonl", [v(jid_of(tmp_path / "sub1", "D01"))])
+    argv = [*base, "--import-key", str(tmp_path / "sub1" / "key.json"), "--import", str(vf)]
+    assert main(argv, judge_factory=factory) == 0
+    assert [r["judge"] for r in lines(tmp_path / "judgments.jsonl")] == [SUBAGENT_JUDGE]
+    assert "추가 1" in capsys.readouterr().out
+
+
+def test_cli_export_needs_subagent_flag(tmp_path):
+    path = write_manifest(tmp_path, [make_run(tmp_path, "m", "v1", 1, [rec("D01", "성취")])])
+    argv = ["--manifest", str(path), "--export", str(tmp_path / "sub1")]
+    assert main(argv, judge_factory=stub_factory(Stub("a"), Stub("b"))) == 1
+
+
+def two_personas(tmp_path, n=4):
+    recs = [rec(f"D0{i}", "성취") for i in range(1, n + 1)]
+    runs = [make_run(tmp_path, "m", "v2", 1, recs), make_run(tmp_path, "m", "v3", 1, recs)]
+    return load_manifest(write_manifest(tmp_path, runs)), tmp_path / "judgments.jsonl"
+
+
+def test_export_mixes_combos_across_batches(tmp_path):
+    """매니페스트 순서대로 자르면 묶음마다 한 페르소나만 담겨 심판 하나의 성향이 조합 차이에 섞인다."""
+    m, out = two_personas(tmp_path)
+    export_subagent_batches(m, out, tmp_path / "sub1", batch_size=4)
+    key = json.loads((tmp_path / "sub1" / "key.json").read_text(encoding="utf-8"))
+    files = [it["file"] for it in key["items"].values()]
+    assert {f.split("_")[2] for f in files[:4]} == {"v2", "v3"}
+
+
+def test_export_order_is_reproducible(tmp_path):
+    m, out = two_personas(tmp_path)
+    export_subagent_batches(m, out, tmp_path / "a")
+    export_subagent_batches(m, out, tmp_path / "b")
+    order = [
+        [(it["file"], it["case_id"]) for it in json.loads((tmp_path / d / "key.json").read_text(encoding="utf-8"))["items"].values()]
+        for d in ("a", "b")
+    ]
+    assert order[0] == order[1]
+
+
+def test_export_ids_differ_per_export(tmp_path):
+    m, out = three(tmp_path)
+    export_subagent_batches(m, out, tmp_path / "sub1")
+    export_subagent_batches(m, out, tmp_path / "sub2")
+    keys = [json.loads((tmp_path / d / "key.json").read_text(encoding="utf-8")) for d in ("sub1", "sub2")]
+    assert not set(keys[0]["items"]) & set(keys[1]["items"])
+
+
+def test_import_rejects_ids_from_other_export(tmp_path):
+    """다시 내보낸 폴더의 판정을 옛 key.json 으로 가져오면 엉뚱한 답에 등급이 붙는다. 거부해야 한다."""
+    m, out = three(tmp_path)
+    export_subagent_batches(m, out, tmp_path / "sub1")
+    export_subagent_batches(m, out, tmp_path / "sub2")
+    d2 = tmp_path / "sub2"
+    vf = write_verdicts(d2 / "verdict_01.jsonl", [v(jid_of(d2, c)) for c in ("D01", "D02", "D03")])
+    rep = import_subagent_verdicts(m, out, tmp_path / "sub1" / "key.json", [vf])
+    assert rep.added == 0 and len(rep.rejected) == 3
+    assert all("다른 내보내기" in r for r in rep.rejected)
+    assert not out.exists() or not [r for r in lines(out) if r["judge"] == SUBAGENT_JUDGE]

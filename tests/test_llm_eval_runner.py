@@ -11,7 +11,7 @@ import json
 import pytest
 
 from context.persona import PERSONA, PERSONA_V0
-from core.interfaces import LLMEngine, LLMResult, SafetyChecker, SafetyResult, Verdict
+from core.interfaces import MAX_OUTPUT_TOKENS, LLMEngine, LLMResult, SafetyChecker, SafetyResult, Verdict
 from llm_eval.dataset import DEFAULT_EVAL_SET, EvalCase
 from llm_eval.runner import (
     RECORD_KEYS,
@@ -126,7 +126,7 @@ def test_record_carries_eval_fields(tmp_path):
     assert m01["expected"] == "경청"
     assert m01["failure_example"] == "사과해 봐."
     assert m01["settings"] == {
-        "max_output_tokens": 200,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
         "thinking": False,
         "provider": "fake_a",
         "timeout_s": 30.0,
@@ -148,7 +148,7 @@ def test_dynamic_context_uses_fixed_profile(tmp_path):
     # 운영과 같은 개인화 블록(사용 규칙 포함)이 들어간다.
     assert "[사용 규칙]" in kw["dynamic_context"]
     assert "아이: 용이야!" in kw["dynamic_context"]
-    assert kw["max_output_tokens"] == 200
+    assert kw["max_output_tokens"] == MAX_OUTPUT_TOKENS
     assert kw["thinking"] is False
 
 

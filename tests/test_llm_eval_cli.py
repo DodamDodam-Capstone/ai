@@ -318,12 +318,16 @@ def test_no_settings_flags_means_no_kwargs(tmp_path):
 
 
 def test_split_dev_runs_only_dev_cases(tmp_path):
-    from llm_eval.split import DEFAULT_SPLIT, load_split
+    """지금 평가셋으로 만든 분할 파일을 쓴다. 커밋된 scrum215.json 은 v1.1.0 기준이다 (SCRUM-219)."""
+    from llm_eval.split import write_split
 
+    split = tmp_path / "split.json"
+    data = write_split(split, DEFAULT_EVAL_SET, seed=215)
     build = tuned_factory()
-    assert main(["anthropic", "m1", "--split", "dev", "--out-dir", str(tmp_path)], engine_factory=build) == 0
+    argv = ["anthropic", "m1", "--split", "dev", "--split-file", str(split), "--out-dir", str(tmp_path)]
+    assert main(argv, engine_factory=build) == 0
     jsonl, _, _ = outputs(tmp_path)
-    assert [r["case_id"] for r in lines(jsonl[0])] == load_split(DEFAULT_SPLIT)["dev"]
+    assert [r["case_id"] for r in lines(jsonl[0])] == data["dev"]
 
 
 def test_split_file_for_other_eval_set_exit_1(tmp_path, capsys):

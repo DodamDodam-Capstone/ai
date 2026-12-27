@@ -462,3 +462,11 @@ def test_turn_without_child_is_still_invalid_request():
     assert body["status"] == "FAILED"
     assert body["error"] == {"stage": "REQUEST", "code": "INVALID_REQUEST"}
     assert llm.calls == []
+
+
+def test_turn_uses_shared_output_token_cap():
+    """운영 턴도 평가와 같은 상한으로 LLM 을 부른다."""
+    from core.interfaces import MAX_OUTPUT_TOKENS
+
+    _, llm = run_turn()
+    assert llm.calls[0]["max_output_tokens"] == MAX_OUTPUT_TOKENS

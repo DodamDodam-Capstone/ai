@@ -24,16 +24,13 @@ from pathlib import Path
 
 from context.persona import DEFAULT_PERSONA, PERSONAS, build_dynamic_context
 from context.personalization import build_prompt_block
-from core.interfaces import LLMEngine, SafetyChecker
+from core.interfaces import MAX_OUTPUT_TOKENS, LLMEngine, SafetyChecker
 from llm_eval.dataset import EvalCase, eval_set_version, file_sha1
 from llm_eval.screen import default_checkers, screen_input, screen_output
 from telemetry.logger import estimate_cost, is_priced
 
 # 가상 아동 프로필. 관심사는 비운다 (답변이 관심사로 끌려가 비교가 흐려지지 않게).
 PROFILE = {"name": "하늘", "age": 8, "interests": []}
-# 오케스트레이터와 같은 생성 상한.
-MAX_OUTPUT_TOKENS = 200
-
 RECORD_KEYS = (
     "case_id",
     "category",

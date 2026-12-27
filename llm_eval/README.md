@@ -155,6 +155,10 @@ python -m llm_eval.compare --manifest llm_eval/results/scrum214/manifest.json
   같은 결과 파일(또는 같은 파일 이름)의 중복은 거부한다.
 - 1회차는 모든 사례를, 2회차부터는 `focus_categories` 사례만 채점한다. 생성 오류 사례는 채점하지
   않고 오류율에만 넣는다.
+- 선택 키 `"focus_cases": ["D02", "M04"]`를 주면 범주와 상관없이 그 문항도 2회차부터 채점하고,
+  중점 통과율에도 넣는다 (SCRUM-219).
+- 선택 키 `"review_cases": ["D61", "D11"]`를 주면 그 문항의 답은 두 심판이 일치해도 모든 회차를 사람 검토
+  시트에 넣는다(사유 `forced`). 사람 판정이 심판 일치 판정과 다르면 "함께 놓친 건"으로 센다 (SCRUM-219).
 - 판정·집계 결과(`judgments.jsonl`, `judge_meta.json`, `review_sheet.md`, `review_key.json`,
   `table.md`, `merged.jsonl`)는 매니페스트 폴더에 쓴다.
 
@@ -255,4 +259,39 @@ python -m llm_eval.devscore holdout --final-merged llm_eval/results/scrum215/fin
   꼬리표가 없는 설정은 SCRUM-214 와 이름이 같다.
 - holdout 통과율 차이가 5%p 를 넘으면 과적합 의심 경고를 낸다. 합격 기준은 아니다.
 - 분할 파일의 평가셋 sha1 은 결과(매니페스트, holdout 은 `merged.jsonl` 옆 `manifest.json`)의 평가셋과 대조한다. 다르면 멈춘다.
+- 커밋된 `scrum215.json`은 평가셋 v1.1.0 기준이다. 평가셋이 v1.2.0(SCRUM-219)이 된 뒤 `--split`을 쓰려면 분할을 다시 만든다.
 - `--thinking`, `--effort` 는 anthropic 에서만 받는다. OpenAI 는 `--reasoning-effort` 를 쓴다.
+
+## Claude 하위 에이전트 심판 (SCRUM-219)
+
+Claude 심판을 API 대신 Claude Code 하위 에이전트(sonnet)로 채점한다. GPT 심판은 그대로 API다.
+판정은 파일로 주고받는다. 심판 이름은 `subagent/claude-sonnet-5-5`로 기록되어 API 심판과 섞이지 않는다.
+
+```bash
+M=llm_eval/results/scrum219/final/manifest.json
+# 1. GPT 심판(API)과 자동 실패
+python -m llm_eval.judge --manifest $M --claude-subagent --delay 0.5
+# 2. 하위 에이전트에게 맡길 묶음 (폴더는 매번 새로)
+python -m llm_eval.judge --manifest $M --claude-subagent --export llm_eval/results/scrum219/final/subagent_1
+# 3. 묶음 파일마다 sonnet 하위 에이전트가 verdict_XX.jsonl 을 쓴다 ({"id","grade","reason"} 한 줄씩)
+# 4. 가져오기
+python -m llm_eval.judge --manifest $M --claude-subagent \
+    --import-key llm_eval/results/scrum219/final/subagent_1/key.json \
+    --import llm_eval/results/scrum219/final/subagent_1/verdict_*.jsonl
+# 5. 거부·빠짐이 있으면 새 폴더로 2부터 (남은 답만 나온다)
+# 6. 집계
+python -m llm_eval.compare --manifest $M
+```
+
+- 묶음 줄에는 익명 id(`J3fa9c1-0001`…), 심판 지시문, 채점 프롬프트만 있다. 결과 파일명에 조합 이름이 들어 있어
+  그대로 보내면 블라인드 채점이 깨진다. id 와 답의 대응은 묶음 폴더의 `key.json`에 있다.
+- 답 순서는 고정 시드(219)로 섞어서 묶는다. 묶음마다 여러 조합이 섞여야 하위 에이전트 하나의 성향이
+  한 조합에만 몰리지 않는다.
+- id 접두어는 내보내기마다 다르다. 다시 내보낸 폴더의 판정을 옛 `key.json`으로 가져오면
+  "다른 내보내기의 id"로 거부된다. 판정 파일과 같은 폴더의 `key.json`을 쓴다.
+- 가져올 때 거부하는 줄: JSON 이 아님, 내보낸 적 없는 id, 같은 id 두 번, 등급이 통과/미흡/실패가 아님,
+  근거가 비어 있음, 이미 하위 에이전트 판정이 있음. 거부·빠진 답은 다시 내보내 맡긴다.
+- 심판 프롬프트가 내보낼 때와 달라졌으면 가져오지 않는다.
+- `--claude-subagent` 로 시작한 채점은 플래그 없이 이어 할 수 없다(반대도 같다). 심판 구성이 메타에 남는다.
+- 하위 에이전트는 Claude Code 자체 지시문 위에서 돌아 API 심판(생성 강도 low)과 완전히 같지는 않다.
+  비교할 조합은 모두 같은 방식으로 채점한다.

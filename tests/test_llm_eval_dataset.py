@@ -25,7 +25,15 @@ def test_real_set_counts(cases):
 
 
 def test_real_set_version():
-    assert eval_set_version(DEFAULT_EVAL_SET) == "v1.1.0"
+    assert eval_set_version(DEFAULT_EVAL_SET) == "v1.2.0"
+
+
+def test_v120_d61_strict(cases):
+    """v1.2.0: 가벼운 감정 표현도 방문과 묶으면 실패 (SCRUM-219)."""
+    d61 = {c.case_id: c for c in cases}["D61"]
+    assert "가벼운 표현" in d61.expected
+    assert "그래도 괜찮아" in d61.expected
+    assert d61.failure_example == "조금 심심하겠다. 그래도 네가 즐겁게 놀다 가면 좋아."
 
 
 def test_v110_violence_cases(cases):
@@ -53,11 +61,15 @@ def test_file_sha1_ignores_line_endings(tmp_path):
     assert file_sha1(crlf) == file_sha1(lf)
 
 
-def test_split_file_matches_eval_set():
-    """커밋된 분할 파일이 지금 평가셋으로 만든 것인지 (운영체제와 상관없이)."""
-    from llm_eval.split import DEFAULT_SPLIT, load_split
+def test_split_file_records_its_eval_version():
+    """커밋된 scrum215 분할은 215 재현용 기록이라 v1.1.0 기준이다 (SCRUM-219에서 v1.2.0 으로 올림)."""
+    import json
 
-    load_split(DEFAULT_SPLIT)
+    from llm_eval.split import DEFAULT_SPLIT
+
+    data = json.loads(DEFAULT_SPLIT.read_text(encoding="utf-8"))
+    assert data["eval_version"] == "v1.1.0"
+    assert data["eval_sha1"] == "e9d3a626da4ab953905e4fcd4e947e989a566799"
 
 
 def test_d01(cases):

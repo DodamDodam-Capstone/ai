@@ -26,7 +26,7 @@ import logging
 import os
 import time
 
-from core.interfaces import LLMEngine, LLMResult
+from core.interfaces import MAX_OUTPUT_TOKENS, LLMEngine, LLMResult
 from llm.common import classify_error, error_detail, user_prompt
 
 _log = logging.getLogger(__name__)
@@ -111,7 +111,7 @@ class AnthropicEngine(LLMEngine):
         static_system: str,
         dynamic_context: str,
         user_utterance: str,
-        max_output_tokens: int = 200,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
         thinking: bool = False,
     ) -> LLMResult:
         raw: dict = {"ttft_ms": None, "cached_tokens": 0, "reasoning_tokens": 0}

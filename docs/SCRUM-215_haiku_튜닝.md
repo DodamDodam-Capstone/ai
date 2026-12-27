@@ -193,7 +193,7 @@ dev로만 다듬었는데도 holdout에서 차이가 없으므로 평가셋 과�
 - 기본 조합은 코드 두 곳에 있다: 공급사·모델은 `llm/factory.py`의 `DEFAULT_PROVIDER`·`DEFAULT_MODEL`, 페르소나는 `context/persona.py`의 `DEFAULT_PERSONA`. 함께 잰 조합이므로 하나만 바꾸지 않는다.
 - `ANTHROPIC_THINKING`, `ANTHROPIC_EFFORT`는 비워 둔다. 평가한 값은 사고 끔, 강도 기본이다.
 - 평가한 조합(위 표의 앞 두 줄, 생성 설정 비움)이 아니면 서버가 시작할 때 경고 로그를 남긴다. 판정은 `api/llm_config.py`의 `MEASURED`.
-- `LLM_PERSONA`에 모르는 값(예: `v3`)을 넣으면 서버가 시작하지 않는다.
+- `LLM_PERSONA`에 모르는 값(예: `v9`)을 넣으면 서버가 시작하지 않는다. `v3`(SCRUM-219)는 평가하지 않은 조합이라 경고만 남기고 뜬다.
 - **되돌리기**: 위 표의 다른 줄로 환경 변수를 바꾸고 서버를 다시 띄운다. 코드 수정은 필요 없다.
   - haiku 로 돌아올 때는 `LLM_MODEL`까지 지운다. `LLM_MODEL=gpt-5.4-mini`가 남으면 anthropic 에 그 모델명이 들어가 경고만 남기고 뜬 뒤 매 턴 생성이 실패한다.
 - 이 결과는 v2 문구 sha1 `612bb44213` 기준이다. 문구를 바꾸면 다시 재야 한다.
