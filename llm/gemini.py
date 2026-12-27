@@ -25,7 +25,7 @@ import time
 from google import genai
 from google.genai import types
 
-from core.interfaces import LLMEngine, LLMResult
+from core.interfaces import MAX_OUTPUT_TOKENS, LLMEngine, LLMResult
 from llm.common import user_prompt
 
 # 2026-08 기준 사용 가능한 저비용 모델
@@ -61,7 +61,7 @@ class GeminiEngine(LLMEngine):
         static_system: str,
         dynamic_context: str,
         user_utterance: str,
-        max_output_tokens: int = 200,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
         thinking: bool = False,
     ) -> LLMResult:
         kwargs = dict(

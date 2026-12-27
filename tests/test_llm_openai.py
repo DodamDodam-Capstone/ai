@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+from core.interfaces import MAX_OUTPUT_TOKENS
 from llm.common import user_prompt
 from llm.openai import OpenAIEngine
 from tests.llm_fakes import (
@@ -51,7 +52,7 @@ def test_request_has_no_sampling_and_store_false():
     assert kw["model"] == "m1"
     assert kw["instructions"] == "[persona]"
     assert kw["input"] == user_prompt("[ctx]", "안녕")
-    assert kw["max_output_tokens"] == 200
+    assert kw["max_output_tokens"] == MAX_OUTPUT_TOKENS
 
 
 def test_reasoning_effort_passed():

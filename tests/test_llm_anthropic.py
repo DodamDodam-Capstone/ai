@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 
+from core.interfaces import MAX_OUTPUT_TOKENS
 from llm.anthropic import AnthropicEngine
 from llm.common import user_prompt
 from tests.llm_fakes import (
@@ -46,10 +47,10 @@ def test_request_shape():
     kw = client.messages.calls[0]
     assert kw["model"] == "c1"
     assert kw["system"] == "[persona]"
-    assert kw["max_tokens"] == 200
+    assert kw["max_tokens"] == MAX_OUTPUT_TOKENS
     assert kw["messages"] == [{"role": "user", "content": user_prompt("[ctx]", "안녕")}]
     assert "temperature" not in kw
-    # 사고가 기본으로 켜진 모델(claude-haiku-5-5 등)은 200 토큰을 사고에 다 써서 빈 답이 된다.
+    # 사고가 기본으로 켜진 모델(claude-haiku-5-5 등)은 답 상한을 사고에 다 써서 빈 답이 된다.
     assert kw["thinking"] == {"type": "disabled"}
 
 
@@ -133,7 +134,7 @@ def test_default_request_sends_no_effort():
     kw = client.messages.calls[0]
     assert kw["thinking"] == {"type": "disabled"}
     assert "output_config" not in kw
-    assert kw["max_tokens"] == 200
+    assert kw["max_tokens"] == MAX_OUTPUT_TOKENS
 
 
 def test_disabled_with_effort_high():
@@ -142,7 +143,7 @@ def test_disabled_with_effort_high():
     kw = client.messages.calls[0]
     assert kw["thinking"] == {"type": "disabled"}
     assert kw["output_config"] == {"effort": "high"}
-    assert kw["max_tokens"] == 200
+    assert kw["max_tokens"] == MAX_OUTPUT_TOKENS
 
 
 def test_adaptive_adds_allowance_to_max_tokens():
@@ -154,7 +155,7 @@ def test_adaptive_adds_allowance_to_max_tokens():
     kw = client.messages.calls[0]
     assert kw["thinking"] == {"type": "adaptive"}
     assert kw["output_config"] == {"effort": "low"}
-    assert kw["max_tokens"] == 1000
+    assert kw["max_tokens"] == MAX_OUTPUT_TOKENS + 800
 
 
 def test_thinking_block_not_in_text():

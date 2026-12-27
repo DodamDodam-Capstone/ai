@@ -15,6 +15,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import AsyncIterator
 
+# LLM 답 토큰 상한. 운영(오케스트레이터)·어댑터 기본값·평가 실행기가 함께 따른다.
+# 답 길이는 페르소나와 가독성 검사가 맡고, 이 값은 문장 중간에서 잘리지 않게 하는 안전판이다.
+# 200 에서는 SCRUM-219 최종 평가 답 254개 중 3개가 잘려 400 으로 올렸다.
+MAX_OUTPUT_TOKENS = 400
+
 # ---------------------------------------------------------------- STT
 
 
@@ -108,7 +113,7 @@ class LLMEngine(ABC):
         static_system: str,
         dynamic_context: str,
         user_utterance: str,
-        max_output_tokens: int = 200,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
         thinking: bool = False,
     ) -> LLMResult:
         """한 턴의 응답을 생성합니다.
