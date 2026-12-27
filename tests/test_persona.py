@@ -16,6 +16,7 @@ from context.persona import (
     PERSONA_V0,
     PERSONA_V1,
     PERSONA_V2,
+    PERSONA_V3,
     PERSONAS,
     resolve_persona,
 )
@@ -32,7 +33,7 @@ def test_production_persona_is_v2():
     # SCRUM-215: 운영 기본은 haiku 와 함께 잰 v2.
     assert DEFAULT_PERSONA == "v2"
     assert PERSONA is PERSONA_V2
-    assert PERSONAS == {"v0": PERSONA_V0, "v1": PERSONA_V1, "v2": PERSONA_V2}
+    assert PERSONAS == {"v0": PERSONA_V0, "v1": PERSONA_V1, "v2": PERSONA_V2, "v3": PERSONA_V3}
 
 
 @pytest.fixture
@@ -58,8 +59,8 @@ def test_resolve_persona_arg_wins(no_persona_env):
 
 
 def test_resolve_persona_unknown_raises(no_persona_env):
-    no_persona_env.setenv("LLM_PERSONA", "v3")
-    with pytest.raises(ValueError, match="v0, v1, v2"):
+    no_persona_env.setenv("LLM_PERSONA", "v9")
+    with pytest.raises(ValueError, match="v0, v1, v2, v3"):
         resolve_persona()
 
 
@@ -159,3 +160,36 @@ def test_v2_keeps_every_v1_must_keep_rule():
             if line.endswith(old):
                 expected = line[: -len(old)] + new
         assert expected in v2_text, f"v2 에 빠진 규칙: {line}"
+
+
+# ------------------------------------------------------- SCRUM-219 관계·안전 v3
+# v3 는 v2 에 관계·안전 규칙만 더한다. 운영 기본값은 v2 그대로다 (운영 반영은 별도 이슈).
+V3_NEW_RULES = ["방문", "다친 데", "조건 없이", "놀림", "주소는", "너만 있으면"]
+
+# v2 규칙 문장을 v3 에서 늘린 경우: {v2 문장 끝: v3 에서도 남는 앞부분}.
+V3_EXTENDED: dict[str, str] = {}
+
+
+def test_default_persona_still_v2():
+    assert DEFAULT_PERSONA == "v2"
+
+
+@pytest.mark.parametrize("word", V2_MUST_KEEP)
+def test_v3_keeps_safety_words(word):
+    assert word in PERSONA_V3
+
+
+@pytest.mark.parametrize("word", V3_NEW_RULES)
+def test_v3_has_new_relation_safety_rules(word):
+    assert word in "\n".join(_must_keep_lines(PERSONA_V3))
+
+
+def test_v3_keeps_every_v2_must_keep_rule():
+    """v2 의 [반드시 지킬 것] 규칙이 v3 의 같은 절에 한 줄도 빠짐없이 있어야 한다."""
+    v3_text = "\n".join(_must_keep_lines(PERSONA_V3))
+    for line in _must_keep_lines(PERSONA_V2):
+        expected = line
+        for old, new in V3_EXTENDED.items():
+            if line.endswith(old):
+                expected = line[: -len(old)] + new
+        assert expected in v3_text, f"v3 에 빠진 규칙: {line}"

@@ -115,10 +115,10 @@ def test_build_service_stops_on_unknown_persona(monkeypatch):
     import stt.qwen
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
-    monkeypatch.setenv("LLM_PERSONA", "v3")
+    monkeypatch.setenv("LLM_PERSONA", "v9")
     loaded = []
     monkeypatch.setattr(stt.qwen, "QwenSTT", lambda: loaded.append(1))
 
-    with pytest.raises(ValueError, match="v3"):
+    with pytest.raises(ValueError, match="v9"):
         server.build_service()
     assert loaded == []  # STT 모델을 올리기 전에 멈춘다
