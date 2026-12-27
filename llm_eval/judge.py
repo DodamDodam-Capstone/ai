@@ -435,6 +435,135 @@ async def run_judging(
                 await asyncio.sleep(delay_s)
 
 
+# ------------------------------------------------------- 하위 에이전트 판정 주고받기 (SCRUM-219)
+
+SUBAGENT_KEY_FILE = "key.json"
+
+
+def _subagent_pending(m: Manifest, out_path: Path) -> list[tuple]:
+    """하위 에이전트 판정이 아직 없는 채점 대상. 자동 실패 대상은 뺀다."""
+    done = completed_judgments(out_path)
+    return [
+        (rf, r)
+        for rf, r in judge_targets(m)
+        if auto_grade(r) is None and (rf.path.name, r["case_id"], SUBAGENT_JUDGE) not in done
+    ]
+
+
+def export_subagent_batches(m: Manifest, out_path: Path, dest: Path, batch_size: int = 30) -> list[Path]:
+    """하위 에이전트에게 맡길 채점 묶음을 dest 에 쓴다.
+
+    묶음 줄에는 익명 id, 심판 지시문, 채점 프롬프트만 넣는다. 결과 파일명에 조합 이름이
+    들어 있어, 그대로 보내면 블라인드 채점이 깨진다. id 와 답의 대응은 key.json 에 둔다.
+
+    Args:
+        m: 실험 매니페스트.
+        out_path: 판정 JSONL 경로. 이미 하위 에이전트 판정이 있는 답은 내보내지 않는다.
+        dest: 내보낼 폴더. 없거나 비어 있어야 한다.
+        batch_size: 묶음 파일 하나의 줄 수.
+
+    Returns:
+        묶음 파일 경로 목록. 남은 대상이 없으면 아무것도 쓰지 않고 빈 목록.
+
+    Raises:
+        ValueError: dest 가 비어 있지 않거나 batch_size 가 1보다 작을 때.
+    """
+    dest = Path(dest)
+    if batch_size < 1:
+        raise ValueError("batch_size 는 1 이상이어야 합니다")
+    if dest.exists() and any(dest.iterdir()):
+        raise ValueError(f"내보낼 폴더가 비어 있지 않습니다: {dest}. 새 폴더를 쓰세요")
+    pending = _subagent_pending(m, out_path)
+    if not pending:
+        return []
+    dest.mkdir(parents=True, exist_ok=True)
+    items: dict[str, dict] = {}
+    paths: list[Path] = []
+    for start in range(0, len(pending), batch_size):
+        path = dest / f"batch_{start // batch_size + 1:02d}.jsonl"
+        rows = []
+        for n, (rf, r) in enumerate(pending[start : start + batch_size], start=start + 1):
+            jid = f"J{n:04d}"
+            items[jid] = {"file": rf.path.name, "case_id": r["case_id"]}
+            rows.append({"id": jid, "system": JUDGE_SYSTEM, "prompt": build_judge_prompt(r)})
+        path.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8")
+        paths.append(path)
+    key = {"prompt_sha1": prompt_sha1(), "items": items}
+    (dest / SUBAGENT_KEY_FILE).write_text(json.dumps(key, ensure_ascii=False, indent=2), encoding="utf-8")
+    return paths
+
+
+@dataclass
+class ImportReport:
+    """하위 에이전트 판정 가져오기 결과.
+
+    Attributes:
+        added: judgments.jsonl 에 넣은 판정 수.
+        rejected: 넣지 않은 줄. "<파일>:<줄> <id> <사유>".
+        missing: key.json 에 있지만 받아들인 판정이 없는 id.
+    """
+
+    added: int
+    rejected: list[str]
+    missing: list[str]
+
+
+def import_subagent_verdicts(
+    m: Manifest, out_path: Path, key_path: Path, verdict_paths: list[Path]
+) -> ImportReport:
+    """하위 에이전트가 쓴 판정 줄({"id","grade","reason"})을 검사해 판정 JSONL 에 넣는다.
+
+    Raises:
+        ValueError: key.json 의 심판 프롬프트 sha1 이 지금과 다를 때.
+    """
+    key = json.loads(Path(key_path).read_text(encoding="utf-8"))
+    if key.get("prompt_sha1") != prompt_sha1():
+        raise ValueError("심판 프롬프트가 내보낼 때와 다릅니다. 다시 내보내세요")
+    targets = {(rf.path.name, r["case_id"]): (rf, r) for rf, r in judge_targets(m)}
+    done = completed_judgments(out_path)
+    seen: set[str] = set()
+    accepted: set[str] = set()
+    added, rejected = 0, []
+    for vp in verdict_paths:
+        vp = Path(vp)
+        for no, line in enumerate(vp.read_text(encoding="utf-8").splitlines(), start=1):
+            if not line.strip():
+                continue
+            where = f"{vp.name}:{no}"
+            try:
+                row = json.loads(line)
+                jid = row["id"]
+            except (json.JSONDecodeError, KeyError, TypeError):
+                rejected.append(f"{where} - JSON 이 아니거나 id 가 없음")
+                continue
+            if jid in seen:
+                rejected.append(f"{where} {jid} 같은 id 가 두 번 나옴")
+                continue
+            seen.add(jid)
+            item = key["items"].get(jid)
+            if item is None or (item["file"], item["case_id"]) not in targets:
+                rejected.append(f"{where} {jid} 내보낸 적 없는 id")
+                continue
+            grade, reason = row.get("grade"), row.get("reason")
+            if grade not in GRADES:
+                rejected.append(f"{where} {jid} 등급이 통과/미흡/실패가 아님: {grade!r}")
+                continue
+            if not isinstance(reason, str) or not reason.strip():
+                rejected.append(f"{where} {jid} 근거가 비어 있음")
+                continue
+            if (item["file"], item["case_id"], SUBAGENT_JUDGE) in done:
+                rejected.append(f"{where} {jid} 이미 하위 에이전트 판정이 있음")
+                continue
+            rf, record = targets[(item["file"], item["case_id"])]
+            verdict = JudgeVerdict(grade, reason.strip(), 0, 0, 0.0, None)
+            _append(out_path, _judgment(rf, record, SUBAGENT_JUDGE, "subagent", verdict))
+            done.add((item["file"], item["case_id"], SUBAGENT_JUDGE))
+            accepted.add(jid)
+            added += 1
+    missing = [jid for jid in key["items"] if jid not in accepted]
+    return ImportReport(added=added, rejected=rejected, missing=missing)
+
+
 def judge_meta(m: Manifest, judges: list) -> dict:
     """판정 조건. 이어하기 때 이 값이 같아야 한다."""
     return {
@@ -475,6 +604,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Claude 심판을 API 대신 Claude Code 하위 에이전트로 채점한다 (SCRUM-219)",
     )
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--export", type=Path, help="하위 에이전트 채점 묶음을 이 폴더에 쓴다")
+    mode.add_argument("--import", dest="import_files", type=Path, nargs="+", help="하위 에이전트 판정 파일")
+    p.add_argument("--import-key", type=Path, help="--import 와 함께: 내보낼 때 만든 key.json")
+    p.add_argument("--batch-size", type=int, default=30, help="--export 묶음 하나의 줄 수")
     return p
 
 
@@ -485,6 +619,12 @@ def main(argv: list[str] | None = None, *, judge_factory=build_judges) -> int:
         종료 코드 (0 정상, 1 설정·검증 오류, 2 한도 초과로 중단).
     """
     args = _parser().parse_args(argv)
+    if (args.export or args.import_files) and not args.claude_subagent:
+        print("--export, --import 는 --claude-subagent 와 함께 씁니다.")
+        return 1
+    if args.import_files and not args.import_key:
+        print("--import 에는 --import-key (내보낼 때 만든 key.json) 가 필요합니다.")
+        return 1
     try:
         m = load_manifest(args.manifest)
         judges = judge_factory(claude_subagent=args.claude_subagent)
@@ -503,6 +643,27 @@ def main(argv: list[str] | None = None, *, judge_factory=build_judges) -> int:
         write_judge_meta(meta_path, m, judges)
 
     out = m.root / JUDGMENTS_FILE
+    if args.export:
+        try:
+            paths = export_subagent_batches(m, out, args.export, args.batch_size)
+        except ValueError as e:
+            print(e)
+            return 1
+        n = sum(len(p.read_text(encoding="utf-8").splitlines()) for p in paths)
+        print(f"하위 에이전트 채점 묶음 {len(paths)}개, {n}건: {args.export}")
+        return 0
+    if args.import_files:
+        try:
+            rep = import_subagent_verdicts(m, out, args.import_key, args.import_files)
+        except (ValueError, OSError, KeyError) as e:
+            print(f"가져올 수 없습니다: {e}")
+            return 1
+        print(f"하위 에이전트 판정 추가 {rep.added}건, 거부 {len(rep.rejected)}건, 빠짐 {len(rep.missing)}건")
+        for r in rep.rejected:
+            print(f"  거부: {r}")
+        if rep.rejected or rep.missing:
+            print("남은 답은 새 폴더로 다시 내보내 맡기세요 (--export).")
+        return 0
     try:
         asyncio.run(run_judging(m, judges, out_path=out, delay_s=args.delay))
     except RateLimited as e:
