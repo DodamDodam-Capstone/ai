@@ -26,6 +26,7 @@ anthropic / claude-haiku-5-5 / v2 로 뜬다. 평가하지 않은 조합이면 �
 필요한 환경변수: 고른 공급사의 API 키 (기본은 ANTHROPIC_API_KEY).
 선택: LLM_PROVIDER, LLM_MODEL, LLM_PERSONA, QWEN_ASR_MODEL, AI_SERVER_TOKEN, EMOTION_MODEL_DIR.
 TTS 엔진은 아직 없어서 응답은 FAILED(TTS_UNAVAILABLE)로 나간다. stt·reply 는 실린다.
+TTS 를 연결할 때는 api/tts_config.py 를 채운다. 고정 문장의 음성은 api/voice_cache.py 참고.
 """
 
 from __future__ import annotations
@@ -67,7 +68,9 @@ def build_service() -> TurnService:
         raise ValueError("DODAM_AI_MODE must be live or mock")
 
     # 무거운 import 는 서버를 띄울 때만 한다.
+    from api import tts_config
     from api.llm_config import build_serving_llm, ensure_api_logging
+    from api.voice_cache import VoiceCache
     from context.persona import PERSONAS
     from safety.checkers import ReadabilityChecker, RuleChecker
     from stt.qwen import QwenSTT
@@ -77,11 +80,19 @@ def build_service() -> TurnService:
     llm, persona = build_serving_llm()
     if not callable(getattr(llm, "count_input_tokens", None)):
         raise ValueError("서버용 LLM은 입력 토큰 계산을 지원해야 합니다.")
+    tts = tts_config.build_tts()
+    voices = VoiceCache.load(
+        voice=tts_config.TTS_VOICE, engine=tts.name if tts else None
+    )
+    _log.info("미리 만든 음성 %d개를 쓴다", len(voices))
     return TurnService(
         stt=QwenSTT(),
         llm=llm,
         persona=PERSONAS[persona],
-        tts=None,
+        tts=tts,
+        tts_voice=tts_config.TTS_VOICE,
+        tts_content_type=tts_config.TTS_CONTENT_TYPE,
+        voice_cache=voices,
         input_checkers=[RuleChecker()],
         output_checkers=[RuleChecker(), ReadabilityChecker()],
         emotion_classifier=build_emotion_classifier(),

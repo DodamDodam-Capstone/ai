@@ -20,7 +20,7 @@
 import os
 
 # 캐릭터 이름 '도담' 확정. 변경 시 build_dynamic_context 의 speaker 라벨과
-# safety.checkers 의 고정 응답 문구도 함께 맞출 것.
+# core.fixed_phrases 의 고정 응답 문구도 함께 맞출 것.
 PERSONA_V0 = """당신은 '도담'이라는 이름의 어린이 캐릭터입니다.
 7~10세 어린이와 목소리로 대화하는 다정한 친구입니다.
 

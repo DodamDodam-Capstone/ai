@@ -151,6 +151,8 @@ class TurnLogger:
             "total_ms": round(result.total_ms, 1),
             "model": result.model,
             "tokens": tok,
+            # 저장된 답변을 쓴 턴의 식별자. LLM 이 답했으면 빈 문자열.
+            "cache_id": getattr(result, "cache_id", ""),
             "est_cost_usd": round(cost, 8),
         }
         _append(self.path, record)

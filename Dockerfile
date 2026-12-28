@@ -16,6 +16,7 @@ COPY emotion/*.py ./emotion/
 COPY safety/*.py ./safety/
 COPY llm/*.py ./llm/
 COPY stt/*.py ./stt/
+COPY assets/voice/ ./assets/voice/
 
 # 백엔드 연결 확인용. 실제 서버와 같은 라우트, 인증, 요청 검사와 부분 실패 응답을 사용한다.
 FROM base AS mock
