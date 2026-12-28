@@ -55,6 +55,16 @@ class GeminiEngine(LLMEngine):
         self.model = model or DEFAULT_MODEL
         self._client = genai.Client(api_key=api_key or os.environ["GEMINI_API_KEY"])
 
+    async def count_input_tokens(
+        self, *, static_system: str, dynamic_context: str, user_utterance: str
+    ) -> int:
+        # Gemini Developer API의 count_tokens는 system_instruction을 받지 않는다.
+        # 두 텍스트를 별도 파트로 전달해 시스템 지침도 계산에 포함한다.
+        result = await self._client.aio.models.count_tokens(
+            model=self.model, contents=[static_system, user_prompt(dynamic_context, user_utterance)]
+        )
+        return result.total_tokens
+
     async def generate(
         self,
         *,

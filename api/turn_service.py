@@ -57,6 +57,9 @@ SUPPORTED_LOCALES = {"ko-KR"}
 KST = timezone(timedelta(hours=9))
 # 입력 음성 최대 크기. 백엔드와 확정 전 임시값.
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
+# P0 발화 입력 전체(시스템, 프로필, 허용 이력, 현재 발화). 출력 한도는 별도.
+MAX_INPUT_TOKENS = 16_000
+MAX_HISTORY_TURNS = 3
 # B안은 응답 뒤 백엔드가 오디오를 내려받아 검증해야 deadline 안에 성공이 확정된다.
 # 그 시간을 남기려고 AI 는 deadline 보다 이만큼 먼저 끝낸다.
 DEADLINE_MARGIN_SEC = 1.0
@@ -107,10 +110,16 @@ class PreviousTurn(BaseModel):
 def _history(turns: list[PreviousTurn]) -> list[tuple[str, str]]:
     """계약서 형식 이력을 오케스트레이터 형식 [(역할, 텍스트), ...] 로 푼다.
 
-    sequence 오름차순으로 정렬하고, null 이거나 빈 텍스트는 뺀다.
+    양쪽이 모두 빈 턴은 제외하고 최근 3턴만 시간순으로 쓴다.
+    한쪽만 있는 턴도 한 턴으로 세기 위해 발화와 답변을 분리하기 전에 자른다.
     """
+    usable = [
+        turn for turn in turns
+        if (turn.childText or "").strip() or (turn.replyText or "").strip()
+    ]
+    usable.sort(key=lambda t: t.sequence)
     history: list[tuple[str, str]] = []
-    for turn in sorted(turns, key=lambda t: t.sequence):
+    for turn in usable[-MAX_HISTORY_TURNS:]:
         if turn.childText and turn.childText.strip():
             history.append(("child", turn.childText))
         if turn.replyText and turn.replyText.strip():
@@ -232,9 +241,34 @@ class _StagedLLM(LLMEngine):
         self.inner = inner
         self.name = inner.name
         self._progress = progress
+        # 요청마다 새로 생성된다. 동일 입력의 출력 필터 재시도에는 다시 세지 않는다.
+        self._checked_prompt = None
+
+    async def _check_budget(self, *, static_system, dynamic_context, user_utterance, **_):
+        # API 조립 시 실제 엔진의 카운터를 필수로 확인한다. 모의 엔진은 생략 가능.
+        count = getattr(self.inner, "count_input_tokens", None)
+        prompt = (static_system, dynamic_context, user_utterance)
+        if count is None or self._checked_prompt == prompt:
+            return
+        try:
+            tokens = await count(
+                static_system=static_system,
+                dynamic_context=dynamic_context,
+                user_utterance=user_utterance,
+            )
+            if type(tokens) is not int or tokens <= 0:
+                raise ValueError("invalid token count")
+        except Exception as exc:
+            # 공급사 예외가 입력 원문을 포함할 수 있다.
+            raise StageError("LLM", "GENERATION_FAILED", "token count failed") from exc
+        _log.info("LLM input tokens=%d limit=%d", tokens, MAX_INPUT_TOKENS)
+        if tokens > MAX_INPUT_TOKENS:
+            raise StageError("REQUEST", "CONTEXT_TOO_LARGE", "input exceeds token limit")
+        self._checked_prompt = prompt
 
     async def generate(self, **kwargs):
         self._progress.stage = "LLM"
+        await self._check_budget(**kwargs)
         try:
             result = await self.inner.generate(**kwargs)
         except Exception as e:

@@ -423,6 +423,29 @@ def test_previous_turns_null_side_is_skipped():
     assert lines == ["도담: 어떤 놀이 좋아해?", "아이: 숨바꼭질!"]
 
 
+def test_previous_turns_keep_latest_three_by_sequence():
+    turns = [
+        {"sequence": i, "childText": f"질문{i}", "replyText": f"답변{i}"}
+        for i in range(1, 13)
+    ]
+    assert _recent_lines(turns[::-1]) == [
+        line for i in range(10, 13) for line in (f"아이: 질문{i}", f"도담: 답변{i}")
+    ]
+
+
+def test_previous_turns_count_partial_turns_and_ignore_blank_turns():
+    turns = [
+        {"sequence": 1, "childText": "보라색 우산", "replyText": "예쁘다!"},
+        {"sequence": 2, "childText": "줄넘기", "replyText": None},
+        {"sequence": 3, "childText": None, "replyText": "잘했어!"},
+        {"sequence": 4, "childText": "내일도 할래", "replyText": "좋아!"},
+        {"sequence": 5, "childText": "  ", "replyText": None},
+    ]
+    assert _recent_lines(turns) == [
+        "아이: 줄넘기", "도담: 잘했어!", "아이: 내일도 할래", "도담: 좋아!"
+    ]
+
+
 def test_previous_turns_empty_list():
     assert _recent_lines([]) == []
 

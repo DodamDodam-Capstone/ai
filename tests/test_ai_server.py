@@ -72,6 +72,38 @@ def test_turn_and_audio_download(client):
     assert audio.headers["content-type"] == "audio/wav"
 
 
+@pytest.mark.parametrize("tokens", [15999, 16000, 16001])
+def test_session_budget(client, monkeypatch, tokens):
+    from unittest.mock import AsyncMock
+
+    engine = server._service.llm
+    count = AsyncMock(return_value=tokens)
+    monkeypatch.setattr(engine, "count_input_tokens", count, raising=False)
+    response = post_turn(client)
+    count.assert_awaited_once()
+    assert count.call_args.kwargs["user_utterance"] == "오늘 친구랑 놀았어!"
+    assert count.call_args.kwargs["static_system"] == server._service.persona
+    if tokens <= 16000:
+        assert response.status_code == 200
+        assert response.json()["status"] == "SUCCEEDED"
+        assert engine.calls == 1
+    else:
+        assert response.status_code == 413
+        assert response.json() == {"error": {"stage": "REQUEST", "code": "CONTEXT_TOO_LARGE"}}
+        assert engine.calls == 0
+
+
+def test_token_count_failure_stops_generation(client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    engine = server._service.llm
+    count = AsyncMock(side_effect=RuntimeError("unavailable"))
+    monkeypatch.setattr(engine, "count_input_tokens", count, raising=False)
+    body = post_turn(client).json()
+    assert body["error"] == {"stage": "LLM", "code": "GENERATION_FAILED"}
+    assert engine.calls == 0
+
+
 def test_unknown_audio_is_404(client):
     assert client.get("/internal/ai/audio/audio-unknown").status_code == 404
 

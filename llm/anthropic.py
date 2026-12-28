@@ -105,6 +105,26 @@ class AnthropicEngine(LLMEngine):
             out["thinking_allowance"] = self.thinking_allowance
         return out
 
+    def _prompt(self, static_system: str, dynamic_context: str, user_utterance: str) -> dict:
+        request = {
+            "model": self.model,
+            "system": static_system,
+            "thinking": {"type": self.thinking},
+            "messages": [
+                {"role": "user", "content": user_prompt(dynamic_context, user_utterance)}
+            ],
+        }
+        if self.effort is not None:
+            request["output_config"] = {"effort": self.effort}
+        return request
+
+    async def count_input_tokens(
+        self, *, static_system: str, dynamic_context: str, user_utterance: str
+    ) -> int:
+        prompt = self._prompt(static_system, dynamic_context, user_utterance)
+        count = await self._client.messages.count_tokens(**prompt)
+        return count.input_tokens
+
     async def generate(
         self,
         *,
@@ -122,17 +142,8 @@ class AnthropicEngine(LLMEngine):
         max_tokens = max_output_tokens
         if self.thinking == "adaptive":
             max_tokens += self.thinking_allowance
-        request = {
-            "model": self.model,
-            "system": static_system,
-            "max_tokens": max_tokens,
-            "thinking": {"type": self.thinking},
-            "messages": [
-                {"role": "user", "content": user_prompt(dynamic_context, user_utterance)}
-            ],
-        }
-        if self.effort is not None:
-            request["output_config"] = {"effort": self.effort}
+        request = self._prompt(static_system, dynamic_context, user_utterance)
+        request["max_tokens"] = max_tokens
 
         t0 = time.perf_counter()
         try:

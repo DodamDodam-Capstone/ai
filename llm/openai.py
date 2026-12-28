@@ -78,6 +78,15 @@ class OpenAIEngine(LLMEngine):
             "max_retries": self.max_retries,
         }
 
+    async def count_input_tokens(
+        self, *, static_system: str, dynamic_context: str, user_utterance: str
+    ) -> int:
+        result = await self._client.responses.input_tokens.count(
+            model=self.model, instructions=static_system,
+            input=user_prompt(dynamic_context, user_utterance),
+        )
+        return result.input_tokens
+
     async def generate(
         self,
         *,
