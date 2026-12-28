@@ -8,7 +8,7 @@ POST /internal/ai/turns   multipart/form-data
               previousTurns, deadline)
     audio:    audio/webm(Opus) Part. 바이너리 그대로.
     -> application/json 응답 (api/turn_service.py 참고).
-       성공·실패 모두 HTTP 200 이고 body 의 status 로 구분한다.
+       입력 문맥 16,000토큰 초과는 HTTP 413. 그 외 처리 결과는 HTTP 200과 body의 status로 구분한다.
 
 GET /internal/ai/audio/{audioReference}
     -> 200 TTS 음성 / 404 참조 없음 / 410 참조 만료
@@ -40,6 +40,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from starlette.datastructures import UploadFile
+from starlette.responses import JSONResponse
 
 from api.audio_store import Lookup
 from api.turn_service import StageError, TurnService, failed_response
@@ -49,6 +50,22 @@ _service: TurnService | None = None
 
 
 def build_service() -> TurnService:
+    mode = os.environ.get("DODAM_AI_MODE", "live")
+    if mode == "mock":
+        from core.fakes import FakeLLM, FakeSTT
+        from safety.checkers import ReadabilityChecker, RuleChecker
+
+        _log.warning("Mock AI 사용 중: 실제 음성 인식과 외부 LLM 호출을 생략합니다.")
+        return TurnService(
+            stt=FakeSTT("오늘 친구랑 놀았어!"),
+            llm=FakeLLM(["재미있었겠다! 무슨 놀이를 했어?"]),
+            tts=None,
+            input_checkers=[RuleChecker()],
+            output_checkers=[RuleChecker(), ReadabilityChecker()],
+        )
+    if mode != "live":
+        raise ValueError("DODAM_AI_MODE must be live or mock")
+
     # 무거운 import 는 서버를 띄울 때만 한다.
     from api.llm_config import build_serving_llm, ensure_api_logging
     from context.persona import PERSONAS
@@ -58,6 +75,8 @@ def build_service() -> TurnService:
     # STT 모델 로딩(수십 초) 전에 LLM 설정 오류를 먼저 드러낸다.
     ensure_api_logging()
     llm, persona = build_serving_llm()
+    if not callable(getattr(llm, "count_input_tokens", None)):
+        raise ValueError("서버용 LLM은 입력 토큰 계산을 지원해야 합니다.")
     return TurnService(
         stt=QwenSTT(),
         llm=llm,
@@ -96,7 +115,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="DodamDodam AI",
+    title="DodamDodam AI (MOCK)" if os.environ.get("DODAM_AI_MODE") == "mock" else "DodamDodam AI",
     version=(Path(__file__).resolve().parents[1] / "VERSION").read_text().strip(),
     lifespan=lifespan,
 )
@@ -140,7 +159,11 @@ async def turns(request: Request):
         return failed_response(
             meta, StageError("REQUEST", "NOT_READY", "models are still loading")
         )
-    return await _service.handle(await audio.read(), meta)
+    result = await _service.handle(await audio.read(), meta)
+    error = result.get("error")
+    if error and error["code"] == "CONTEXT_TOO_LARGE":
+        return JSONResponse(status_code=413, content={"error": error})
+    return result
 
 
 @app.get(

@@ -1,0 +1,10 @@
+# integration 루트에서 사용한다. 백엔드 컨테이너의 호출 주소는 http://ai:8000 이다.
+services:
+  ai:
+    build:
+      context: ./.components/ai
+      target: mock
+    environment:
+      AI_SERVER_TOKEN: "${AI_SERVER_TOKEN:-}"
+    expose:
+      - "8000"

@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!VERSION
+!requirements.txt
+!requirements-stt.txt
+!api/*.py
+!context/*.py
+!core/*.py
+!emotion/*.py
+!safety/*.py
+!llm/*.py
+!stt/*.py
+!models/model/*.json
+!models/model/preprocessing.py
+!docker/smoke.py

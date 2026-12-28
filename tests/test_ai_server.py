@@ -72,6 +72,38 @@ def test_turn_and_audio_download(client):
     assert audio.headers["content-type"] == "audio/wav"
 
 
+@pytest.mark.parametrize("tokens", [15999, 16000, 16001])
+def test_session_budget(client, monkeypatch, tokens):
+    from unittest.mock import AsyncMock
+
+    engine = server._service.llm
+    count = AsyncMock(return_value=tokens)
+    monkeypatch.setattr(engine, "count_input_tokens", count, raising=False)
+    response = post_turn(client)
+    count.assert_awaited_once()
+    assert count.call_args.kwargs["user_utterance"] == "오늘 친구랑 놀았어!"
+    assert count.call_args.kwargs["static_system"] == server._service.persona
+    if tokens <= 16000:
+        assert response.status_code == 200
+        assert response.json()["status"] == "SUCCEEDED"
+        assert engine.calls == 1
+    else:
+        assert response.status_code == 413
+        assert response.json() == {"error": {"stage": "REQUEST", "code": "CONTEXT_TOO_LARGE"}}
+        assert engine.calls == 0
+
+
+def test_token_count_failure_stops_generation(client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    engine = server._service.llm
+    count = AsyncMock(side_effect=RuntimeError("unavailable"))
+    monkeypatch.setattr(engine, "count_input_tokens", count, raising=False)
+    body = post_turn(client).json()
+    assert body["error"] == {"stage": "LLM", "code": "GENERATION_FAILED"}
+    assert engine.calls == 0
+
+
 def test_unknown_audio_is_404(client):
     assert client.get("/internal/ai/audio/audio-unknown").status_code == 404
 
@@ -89,6 +121,26 @@ def test_server_token_required_when_configured(client, monkeypatch):
     assert post_turn(client).status_code == 401
     assert post_turn(client, {"Authorization": "Bearer wrong"}).status_code == 401
     assert post_turn(client, {"Authorization": "Bearer secret"}).status_code == 200
+
+
+def test_keyless_mock_uses_real_route_and_reports_missing_tts(monkeypatch):
+    monkeypatch.setenv("DODAM_AI_MODE", "mock")
+    monkeypatch.setattr(server, "load_dotenv", lambda: None)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("AI_SERVER_TOKEN", "test-token")
+    with TestClient(server.app) as client:
+        assert client.get("/health").json() == {"ready": True}
+        assert post_turn(client).status_code == 401
+        result = post_turn(client, {"Authorization": "Bearer test-token"}).json()
+        assert result["turnId"] == META["turnId"]
+        assert result["stt"]["text"] and result["reply"]["text"]
+        assert result["error"] == {"stage": "TTS", "code": "TTS_UNAVAILABLE"}
+
+
+def test_unknown_server_mode_is_rejected(monkeypatch):
+    monkeypatch.setenv("DODAM_AI_MODE", "invalid")
+    with pytest.raises(ValueError, match="DODAM_AI_MODE"):
+        server.build_service()
 
 
 def test_build_service_uses_serving_llm_and_persona(monkeypatch):
