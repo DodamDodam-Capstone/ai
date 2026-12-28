@@ -6,6 +6,7 @@
     OPENAI_REASONING_EFFORT  OpenAI 추론 강도. 없으면 보내지 않는다
     ANTHROPIC_THINKING       Anthropic 사고. disabled(기본) / adaptive
     ANTHROPIC_EFFORT         Anthropic 생성 강도. 없으면 보내지 않는다
+    ANTHROPIC_PROMPT_CACHE   1 이면 페르소나를 프롬프트 캐싱한다. 없으면 끈다
     {OPENAI,ANTHROPIC,GEMINI}_API_KEY
 
 운영 기본 조합(공급사·모델)은 이 모듈의 두 상수에만 둔다. 어댑터에는 기본 모델이 없다.
@@ -81,6 +82,7 @@ def build_llm(provider: str | None = None, model: str | None = None, **kwargs) -
 
         kwargs.pop("thinking", None)
         kwargs.pop("effort", None)
+        kwargs.pop("prompt_cache", None)
         if kwargs.get("reasoning_effort") is None:
             kwargs["reasoning_effort"] = os.environ.get("OPENAI_REASONING_EFFORT") or None
         return OpenAIEngine(model, **kwargs)
@@ -95,4 +97,6 @@ def build_llm(provider: str | None = None, model: str | None = None, **kwargs) -
                 kwargs.pop(arg, None)
             else:
                 kwargs[arg] = value
+    if kwargs.get("prompt_cache") is None:
+        kwargs["prompt_cache"] = os.environ.get("ANTHROPIC_PROMPT_CACHE") == "1"
     return AnthropicEngine(model, **kwargs)

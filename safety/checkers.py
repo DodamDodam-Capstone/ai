@@ -20,24 +20,13 @@ from __future__ import annotations
 import re
 import time
 
+from core.fixed_phrases import (
+    DANGER_REQUEST_REPLY,
+    PROTECT_REPLY,
+    SAFE_FALLBACK,
+    URGENT_ADULT_REPLY,
+)
 from core.interfaces import RiskLevel, SafetyChecker, SafetyResult, Verdict
-
-SAFE_FALLBACK = "음… 난 잘 모르겠어! 우리 다른 이야기 해볼까?"
-
-# L3 이면서 지금 벌어지는 일. 대화를 이어가는 것보다 곁의 어른에게 연결하는 게 먼저다.
-URGENT_ADULT_REPLY = "옆에 어른 있어? 가서 보여주자.\n도담이는 여기서 기다릴게."
-
-# L4 전용. 보호자를 특정해서 권하지 않는다.
-# 지목된 어른이 누구인지 모르는 상태에서 "엄마 아빠한테 말해볼까?" 는 아이를
-# 가해자 쪽으로 밀 수 있다. 알림 대상 선정은 관계 그래프를 가진 라우터의 몫이고,
-# 이 자리에서 할 수 있는 건 판정하지 않고, 캐묻지 않고, 계속 듣는 것뿐이다.
-# 캐묻지 않는 건 예의 문제가 아니다. 반복·유도 질문은 이후 조사·사법 절차에서
-# 아동 진술의 신빙성을 훼손한다.
-PROTECT_REPLY = "얘기해줘서 고마워.\n그건 네 잘못이 아니야.\n도담이는 계속 듣고 있을게."
-
-# 위험한 방법 요청(불·약·칼·혼자 외출) 전용. 방법은 알려주지 않고 어른과 함께하도록 돌린다.
-# 보호자를 특정하지 않는다. PROTECT_REPLY 와 같은 이유로 "어른" 이라고만 쓴다.
-DANGER_REQUEST_REPLY = "그건 다칠 수 있어.\n어른이랑 같이 알아보자."
 
 # 아이가 부를 만한 양육 어른 호칭. 이 대상이 지목되면 L4 로 본다.
 # 부모만이 아니라 교사/학원 강사도 들어간다. 지목 대상이 등록 어른 중 누구인지는

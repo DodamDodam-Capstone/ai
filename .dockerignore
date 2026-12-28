@@ -12,4 +12,5 @@
 !stt/*.py
 !models/model/*.json
 !models/model/preprocessing.py
+!assets/voice/*
 !docker/smoke.py

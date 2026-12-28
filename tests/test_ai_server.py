@@ -174,3 +174,42 @@ def test_build_service_stops_on_unknown_persona(monkeypatch):
     with pytest.raises(ValueError, match="v9"):
         server.build_service()
     assert loaded == []  # STT 모델을 올리기 전에 멈춘다
+
+
+def test_build_service_wires_tts_and_voice_cache(monkeypatch, tmp_path):
+    # SCRUM-153: tts_config 만 채우고 음성을 만들면 서버가 둘 다 쓰는지.
+    import asyncio
+
+    import stt.qwen
+    from api import tts_config, voice_cache
+
+    class Tts(FakeTTS):
+        name = "t"
+
+        async def synthesize(self, text, *, voice):
+            return b"RIFF\0\0\0\0WAVE" + text.encode()
+
+    asyncio.run(
+        voice_cache.write_voice_cache(
+            Tts(), voice="child", content_type="audio/wav", directory=tmp_path
+        )
+    )
+    load = voice_cache.VoiceCache.load
+    monkeypatch.setattr(
+        voice_cache.VoiceCache,
+        "load",
+        lambda **kw: load(**kw, directory=tmp_path),
+    )
+    monkeypatch.setattr(tts_config, "build_tts", Tts)
+    monkeypatch.setattr(tts_config, "TTS_VOICE", "child")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
+    for name in ("DODAM_AI_MODE", "LLM_PROVIDER", "LLM_MODEL", "LLM_PERSONA"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(stt.qwen, "QwenSTT", lambda: FakeSTT("너 이름 뭐야?"))
+    monkeypatch.setattr(server, "build_emotion_classifier", lambda: None)
+
+    service = server.build_service()
+
+    assert isinstance(service.tts, Tts)
+    assert service.tts_voice == "child"
+    assert len(service.voice_cache) == 9
