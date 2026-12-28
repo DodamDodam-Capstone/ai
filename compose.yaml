@@ -1,0 +1,11 @@
+name: dodam-ai
+services:
+  ai:
+    build:
+      context: .
+      target: mock
+    image: dodam-ai:mock
+    ports:
+      - "127.0.0.1:${AI_PORT:-8000}:8000"
+    environment:
+      AI_SERVER_TOKEN: "${AI_SERVER_TOKEN:-}"

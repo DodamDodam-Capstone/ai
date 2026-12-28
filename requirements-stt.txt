@@ -7,8 +7,10 @@
 qwen-asr==0.0.6
 torch==2.14.1
 
-# 감정 분류기 (emotion/model.py). 버전은 모델을 학습한 환경 기준. torch 는 위의 것을 쓴다.
-transformers==5.22.1
+# 감정 분류기 (emotion/model.py). torch 는 위의 것을 쓴다.
+# qwen-asr 0.0.6 이 transformers==4.57.6 을 정확히 요구한다. 모델은 5.22.1 에서 학습했지만,
+# 4.57.6 에서도 토큰화·점수가 같음을 평가셋 발화 145개로 확인했다 (SCRUM-220).
+transformers==4.57.6
 safetensors>=0.4.3
 
 # 오디오 디코딩·인코딩 (WebM/Opus, m4a, wav)

@@ -50,6 +50,22 @@ _service: TurnService | None = None
 
 
 def build_service() -> TurnService:
+    mode = os.environ.get("DODAM_AI_MODE", "live")
+    if mode == "mock":
+        from core.fakes import FakeLLM, FakeSTT
+        from safety.checkers import ReadabilityChecker, RuleChecker
+
+        _log.warning("Mock AI 사용 중: 실제 음성 인식과 외부 LLM 호출을 생략합니다.")
+        return TurnService(
+            stt=FakeSTT("오늘 친구랑 놀았어!"),
+            llm=FakeLLM(["재미있었겠다! 무슨 놀이를 했어?"]),
+            tts=None,
+            input_checkers=[RuleChecker()],
+            output_checkers=[RuleChecker(), ReadabilityChecker()],
+        )
+    if mode != "live":
+        raise ValueError("DODAM_AI_MODE must be live or mock")
+
     # 무거운 import 는 서버를 띄울 때만 한다.
     from api.llm_config import build_serving_llm, ensure_api_logging
     from context.persona import PERSONAS
@@ -99,7 +115,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="DodamDodam AI",
+    title="DodamDodam AI (MOCK)" if os.environ.get("DODAM_AI_MODE") == "mock" else "DodamDodam AI",
     version=(Path(__file__).resolve().parents[1] / "VERSION").read_text().strip(),
     lifespan=lifespan,
 )

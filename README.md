@@ -47,6 +47,18 @@ python smoke_gemini.py  # Gemini 실측 (지연/토큰/비용/캐시)
 python list_models.py   # 사용 가능한 모델 목록
 ```
 
+## Docker로 백엔드 연동 검사
+
+저장소 루트에서 실행한다. 기본 Compose는 GPU와 API 키 없이 모의 음성 인식과 고정 답변을 사용한다.
+
+```sh
+docker compose up -d --build --wait
+docker compose exec -T ai python docker/smoke.py
+docker compose down
+```
+
+[실제 모델 실행, 인증, integration 구성과 응답 해석](docker/README.md)을 참고한다.
+
 ## STT·AI 내부 API 서버
 
 STT 는 Qwen3-ASR 1.7B 를 씁니다. 추가 의존성은 `requirements-stt.txt` 에 있습니다.

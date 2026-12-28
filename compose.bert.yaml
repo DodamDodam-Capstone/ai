@@ -1,0 +1,9 @@
+services:
+  ai:
+    volumes:
+      - type: bind
+        source: ./models/model/model.safetensors
+        target: /app/models/model/model.safetensors
+        read_only: true
+        bind:
+          create_host_path: false

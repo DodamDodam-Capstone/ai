@@ -123,6 +123,26 @@ def test_server_token_required_when_configured(client, monkeypatch):
     assert post_turn(client, {"Authorization": "Bearer secret"}).status_code == 200
 
 
+def test_keyless_mock_uses_real_route_and_reports_missing_tts(monkeypatch):
+    monkeypatch.setenv("DODAM_AI_MODE", "mock")
+    monkeypatch.setattr(server, "load_dotenv", lambda: None)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("AI_SERVER_TOKEN", "test-token")
+    with TestClient(server.app) as client:
+        assert client.get("/health").json() == {"ready": True}
+        assert post_turn(client).status_code == 401
+        result = post_turn(client, {"Authorization": "Bearer test-token"}).json()
+        assert result["turnId"] == META["turnId"]
+        assert result["stt"]["text"] and result["reply"]["text"]
+        assert result["error"] == {"stage": "TTS", "code": "TTS_UNAVAILABLE"}
+
+
+def test_unknown_server_mode_is_rejected(monkeypatch):
+    monkeypatch.setenv("DODAM_AI_MODE", "invalid")
+    with pytest.raises(ValueError, match="DODAM_AI_MODE"):
+        server.build_service()
+
+
 def test_build_service_uses_serving_llm_and_persona(monkeypatch):
     # SCRUM-215: 운영 조립이 기본 조합(haiku · v2)과 주입 페르소나를 쓰는지. 무거운 STT 는 가짜로.
     import stt.qwen
