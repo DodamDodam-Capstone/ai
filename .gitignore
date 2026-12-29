@@ -52,3 +52,6 @@ hard_test_100.csv
 # 주제 분석 평가 결과·로컬 DB
 topic/results/
 *.db
+
+# LLM 비교 평가 결과 (SCRUM-212)
+llm_eval/results/

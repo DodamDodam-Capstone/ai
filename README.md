@@ -47,6 +47,18 @@ python smoke_gemini.py  # Gemini 실측 (지연/토큰/비용/캐시)
 python list_models.py   # 사용 가능한 모델 목록
 ```
 
+## Docker로 백엔드 연동 검사
+
+저장소 루트에서 실행한다. 기본 Compose는 GPU와 API 키 없이 모의 음성 인식과 고정 답변을 사용한다.
+
+```sh
+docker compose up -d --build --wait
+docker compose exec -T ai python docker/smoke.py
+docker compose down
+```
+
+[실제 모델 실행, 인증, integration 구성과 응답 해석](docker/README.md)을 참고한다.
+
 ## STT·AI 내부 API 서버
 
 STT 는 Qwen3-ASR 1.7B 를 씁니다. 추가 의존성은 `requirements-stt.txt` 에 있습니다.
@@ -56,6 +68,13 @@ pip install -r requirements.txt -r requirements-stt.txt
 python -m stt_eval.evaluate --set age_400   # AI-Hub 아동 음성으로 STT 정확도 평가
 python -m stt_eval.be_format_check          # 백엔드 연동 형식으로 STT 검증
 uvicorn api.server:app --port 8000          # 백엔드가 호출하는 AI 내부 API
+```
+
+TTS 를 연결할 때는 `api/tts_config.py` 를 채운 뒤 고정 문장의 음성을 만듭니다.
+자세한 내용은 [`assets/voice/README.md`](assets/voice/README.md)에 있습니다.
+
+```bash
+python make_voice_cache.py
 ```
 
 - 선정 근거·결과·재현 방법: [`docs/stt/STT_EXPERIMENTS.md`](docs/stt/STT_EXPERIMENTS.md)
@@ -72,6 +91,9 @@ tests/test_safety_invariants.py  깨지면 실제 피해가 되는 항목만 모
 tests/test_turn_service.py       백엔드 연동 응답 형식 (docs/api/AI_HANDOFF.md 1장)
 tests/test_ai_server.py          AI 내부 API 의 HTTP 계약 (fastapi 가 없으면 건너뜀)
 tests/test_stt_metrics.py        STT 평가 지표 정의
+tests/test_answer_cache.py       정해진 질문 답변 캐시
+tests/test_fixed_phrases.py      고정 멘트 문구와 ID
+tests/test_voice_cache.py        미리 만든 음성
 ```
 
 # 설계 규칙

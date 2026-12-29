@@ -28,9 +28,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from core.interfaces import (
     EmotionClassifier,
@@ -45,9 +45,11 @@ from core.interfaces import (
     UnsupportedAudioError,
     Verdict,
 )
+from context.persona import PERSONA
 from core.orchestrator import TurnOrchestrator, checker_error_result
 from emotion.signals import to_signal
 from api.audio_store import InMemoryAudioStore
+from api.voice_cache import VoiceCache
 
 _log = logging.getLogger(__name__)
 
@@ -56,6 +58,9 @@ SUPPORTED_LOCALES = {"ko-KR"}
 KST = timezone(timedelta(hours=9))
 # 입력 음성 최대 크기. 백엔드와 확정 전 임시값.
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
+# P0 발화 입력 전체(시스템, 프로필, 허용 이력, 현재 발화). 출력 한도는 별도.
+MAX_INPUT_TOKENS = 16_000
+MAX_HISTORY_TURNS = 3
 # B안은 응답 뒤 백엔드가 오디오를 내려받아 검증해야 deadline 안에 성공이 확정된다.
 # 그 시간을 남기려고 AI 는 deadline 보다 이만큼 먼저 끝낸다.
 DEADLINE_MARGIN_SEC = 1.0
@@ -81,10 +86,46 @@ class ChildInfo(BaseModel):
     nickname: str
     interests: list[str] = Field(default_factory=list)
 
+    @field_validator("interests", mode="before")
+    @classmethod
+    def _lenient_interests(cls, value: Any) -> list[str]:
+        # 관심사가 잘못 와도 턴을 막지 않는다. 목록이 아니면 빈 목록,
+        # 목록이면 문자열만 남긴다. 정리와 길이 제한은 context.personalization 이 한다.
+        if not isinstance(value, list):
+            return []
+        return [item for item in value if isinstance(item, str)]
+
 
 class PreviousTurn(BaseModel):
-    role: Literal["child", "assistant"]
-    text: str
+    """이전 턴 하나. 도담도담 P0 BE–AI API 계약서 형식.
+
+    아이 발화와 도담 답변을 한 쌍으로 받는다. 허용되지 않았거나 만들어지지 않은
+    쪽은 null 이다.
+    """
+
+    sequence: int
+    childText: str | None
+    replyText: str | None
+
+
+def _history(turns: list[PreviousTurn]) -> list[tuple[str, str]]:
+    """계약서 형식 이력을 오케스트레이터 형식 [(역할, 텍스트), ...] 로 푼다.
+
+    양쪽이 모두 빈 턴은 제외하고 최근 3턴만 시간순으로 쓴다.
+    한쪽만 있는 턴도 한 턴으로 세기 위해 발화와 답변을 분리하기 전에 자른다.
+    """
+    usable = [
+        turn for turn in turns
+        if (turn.childText or "").strip() or (turn.replyText or "").strip()
+    ]
+    usable.sort(key=lambda t: t.sequence)
+    history: list[tuple[str, str]] = []
+    for turn in usable[-MAX_HISTORY_TURNS:]:
+        if turn.childText and turn.childText.strip():
+            history.append(("child", turn.childText))
+        if turn.replyText and turn.replyText.strip():
+            history.append(("assistant", turn.replyText))
+    return history
 
 
 class TurnRequest(BaseModel):
@@ -95,6 +136,15 @@ class TurnRequest(BaseModel):
     child: ChildInfo
     previousTurns: list[PreviousTurn]
     deadline: datetime
+    # 지난 대화 요약 [{topic, summary}, ...]. 최신순, 선택 필드이며 없으면 빈 목록.
+    # P0 답변에는 쓰지 않는다(context.personalization.USE_PREVIOUS_SUMMARIES).
+    # 개인화 실패가 턴을 막지 않도록 여기서는 형식을 검사하지 않는다.
+    # 잘못된 항목은 context.personalization 이 조용히 건너뛴다.
+    previousSummaries: Any = Field(default_factory=list)
+    # 저장·재사용이 허용된 개인화 문서(아이 메모). 문자열 또는 null, 선택 필드.
+    # P0 답변에는 쓰지 않는다(context.personalization.USE_PERSONALIZATION_DOCUMENT).
+    # 형식이 틀려도 턴을 막지 않도록 여기서는 검사하지 않는다.
+    personalizationDocument: Any = None
 
 
 # ---------------------------------------------------------------- 단계별 오류
@@ -186,19 +236,49 @@ class _RecordingChecker(SafetyChecker):
 
 
 class _StagedLLM(LLMEngine):
-    """LLM 예외를 StageError 로 바꾼다."""
+    """LLM 예외와 호출 실패 결과를 StageError 로 바꾼다."""
 
     def __init__(self, inner: LLMEngine, progress: _Progress):
         self.inner = inner
         self.name = inner.name
         self._progress = progress
+        # 요청마다 새로 생성된다. 동일 입력의 출력 필터 재시도에는 다시 세지 않는다.
+        self._checked_prompt = None
+
+    async def _check_budget(self, *, static_system, dynamic_context, user_utterance, **_):
+        # API 조립 시 실제 엔진의 카운터를 필수로 확인한다. 모의 엔진은 생략 가능.
+        count = getattr(self.inner, "count_input_tokens", None)
+        prompt = (static_system, dynamic_context, user_utterance)
+        if count is None or self._checked_prompt == prompt:
+            return
+        try:
+            tokens = await count(
+                static_system=static_system,
+                dynamic_context=dynamic_context,
+                user_utterance=user_utterance,
+            )
+            if type(tokens) is not int or tokens <= 0:
+                raise ValueError("invalid token count")
+        except Exception as exc:
+            # 공급사 예외가 입력 원문을 포함할 수 있다.
+            raise StageError("LLM", "GENERATION_FAILED", "token count failed") from exc
+        _log.info("LLM input tokens=%d limit=%d", tokens, MAX_INPUT_TOKENS)
+        if tokens > MAX_INPUT_TOKENS:
+            raise StageError("REQUEST", "CONTEXT_TOO_LARGE", "input exceeds token limit")
+        self._checked_prompt = prompt
 
     async def generate(self, **kwargs):
         self._progress.stage = "LLM"
+        await self._check_budget(**kwargs)
         try:
             result = await self.inner.generate(**kwargs)
         except Exception as e:
             raise StageError("LLM", "GENERATION_FAILED", repr(e)) from e
+        # Anthropic·OpenAI 어댑터는 시간 초과·429·키 오류를 예외 대신 error 로 돌려준다(평가 기록용).
+        # 그대로 두면 오케스트레이터가 빈 답을 고정 문장으로 바꿔 성공으로 나가므로 여기서 실패로 돌린다.
+        # 벤더 거절(blocked_by_vendor)은 실패가 아니라 차단이라 그대로 둔다.
+        if getattr(result, "error", None):
+            raise StageError("LLM", "GENERATION_FAILED", f"error={result.error}")
         # 다음은 출력 안전 검사
         self._progress.stage = "SAFETY"
         return result
@@ -236,11 +316,16 @@ class TurnService:
         tts_content_type: str = "audio/wav",
         tts_voice: str = "default",
         now=lambda: datetime.now(timezone.utc),
+        persona: str = PERSONA,
+        voice_cache: VoiceCache | None = None,
     ):
         """
         Args:
             tts: None 이면 TTS 미구성. 텍스트까지만 만들고 FAILED(TTS_UNAVAILABLE) 로 응답한다.
+                미리 만든 음성이 있는 문장은 TTS 없이도 음성이 나간다.
             now: 현재 시각. 테스트에서 기한을 다루려고 주입한다.
+            persona: 시스템 프롬프트. 서버가 LLM_PERSONA 로 고른 것. 기본은 운영 기본 페르소나.
+            voice_cache: 미리 만든 음성. None 이면 모든 문장을 TTS 로 만든다.
         """
         self.stt = stt
         self.llm = llm
@@ -252,6 +337,8 @@ class TurnService:
         self.tts_content_type = tts_content_type
         self.tts_voice = tts_voice
         self._now = now
+        self.persona = persona
+        self.voice_cache = voice_cache or VoiceCache()
 
     async def handle(self, audio: bytes, metadata: dict) -> dict:
         """
@@ -300,12 +387,15 @@ class TurnService:
             tts=_UnusedTTS(),
             input_checkers=inputs.checkers,
             output_checkers=self.output_checkers,
+            persona=self.persona,
         )
         result = await asyncio.wait_for(
             orch.run(
                 audio,
                 profile={"name": req.child.nickname, "interests": req.child.interests},
-                history=[(t.role, t.text) for t in req.previousTurns],
+                history=_history(req.previousTurns),
+                previous_summaries=req.previousSummaries,
+                personalization_document=req.personalizationDocument,
                 synthesize=False,
             ),
             timeout=timeout,
@@ -315,6 +405,9 @@ class TurnService:
         # 백엔드에는 실패로 알리고 재녹음 여부를 맡긴다.
         if not result.child_text:
             raise StageError("STT", "NO_SPEECH", "empty transcription")
+
+        # 캐시가 얼마나 쓰이는지 보려고 남긴다. 발화와 식별자는 싣지 않는다.
+        _log.info("answer_cache=%s", result.cache_id or "-")
 
         level = _input_level(progress.input_results)
         stt_block = _stt_block(result.child_text, progress.input_results)
@@ -341,21 +434,26 @@ class TurnService:
         }
 
     async def _synthesize(self, text: str, req: TurnRequest) -> dict:
-        if self.tts is None:
+        clip = self.voice_cache.find(text)
+        if clip is None and self.tts is None:
             raise StageError("TTS", "TTS_UNAVAILABLE", "TTS is not configured")
+        content_type = clip.content_type if clip else self.tts_content_type
         try:
             timeout = self._remaining(req)
-            audio = await asyncio.wait_for(
-                self.tts.synthesize(text, voice=self.tts_voice), timeout=timeout
-            )
+            if clip:
+                audio = clip.audio
+            else:
+                audio = await asyncio.wait_for(
+                    self.tts.synthesize(text, voice=self.tts_voice), timeout=timeout
+                )
         except asyncio.TimeoutError as e:
             raise _deadline_error("TTS") from e
         except Exception as e:
             raise StageError("TTS", "TTS_GENERATION_FAILED", repr(e)) from e
-        ref, expires_at = self.audio_store.put(audio, self.tts_content_type)
+        ref, expires_at = self.audio_store.put(audio, content_type)
         return {
             "audioReference": ref,
-            "contentType": self.tts_content_type,
+            "contentType": content_type,
             "allowed": True,
             "expiresAt": expires_at.astimezone(KST).isoformat(timespec="seconds"),
         }

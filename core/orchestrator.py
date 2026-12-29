@@ -2,6 +2,7 @@
 턴 오케스트레이터
 
 STT -> 안전(입력) -> LLM -> 안전(출력) -> TTS
+정해진 질문은 LLM 대신 저장된 답변을 쓴다 (context/answer_cache.py).
 
 [설계 원칙]
 - 벤더 SDK는 여기서 import 하지 않고, 전부 인터페이스로만 다룬다.
@@ -18,7 +19,9 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from core.fixed_phrases import RETRY_REPLY, SAFE_FALLBACK
 from core.interfaces import (
+    MAX_OUTPUT_TOKENS,
     EmotionClassifier,
     EmotionSignal,
     LLMEngine,
@@ -30,9 +33,10 @@ from core.interfaces import (
     TTSEngine,
     Verdict,
 )
+from context.answer_cache import find_answer
 from context.persona import PERSONA, build_dynamic_context
+from context.personalization import build_prompt_block
 from emotion.signals import to_signal
-from safety.checkers import SAFE_FALLBACK
 
 _log = logging.getLogger(__name__)
 
@@ -84,8 +88,10 @@ class TurnResult:
         risk: 이번 턴의 위험 신호. 라우팅 담당에 넘기는 계약 객체.
         model: 응답을 생성한 모델 이름. 생성을 건너뛴 턴은 빈 문자열. (단가 비교용)
         safety_events: 검사 판정 전량 로그.
-        timings_ms: 구간별 지연(ms). {stt, safety_in, llm, tts} 키를 가질 수 있음.
+        timings_ms: 구간별 지연(ms). {stt, safety_in, cache, llm, tts} 키를 가질 수 있음.
+            cache 는 저장된 답변을 찾은 턴에만 있고, 출력 안전 검사 시간을 포함한다.
         tokens: {input, output, cached} 토큰 수.
+        cache_id: 저장된 답변을 썼으면 그 식별자. 아니면 빈 문자열.
     """
 
     child_text: str
@@ -98,6 +104,7 @@ class TurnResult:
     safety_events: list[dict] = field(default_factory=list)
     timings_ms: dict = field(default_factory=dict)
     tokens: dict = field(default_factory=dict)
+    cache_id: str = ""
 
     @property
     def total_ms(self) -> float:
@@ -122,6 +129,7 @@ class TurnOrchestrator:
         max_regenerations: int = 1,
         emotion_classifier: EmotionClassifier | None = None,
         on_emotion: Callable[[EmotionSignal], None] | None = None,
+        persona: str = PERSONA,
     ):
         """엔진 구현체를 주입받아 오케스트레이터를 구성.
 
@@ -135,6 +143,8 @@ class TurnOrchestrator:
             emotion_classifier: 감정 분류기. None 이면 감정 분류를 하지 않는다.
             on_emotion: 조립된 신호를 받을 콜백. 오케스트레이터가 로거를 직접 import
                 하지 않도록 적재는 호출부에 맡긴다. None 이면 감정 분류를 하지 않는다.
+            persona: 시스템 프롬프트(static_system). 서버는 LLM_PERSONA 로 고른 것을 넘긴다.
+                기본은 운영 기본 페르소나.
         """
         self.stt = stt
         self.llm = llm
@@ -144,6 +154,7 @@ class TurnOrchestrator:
         self.max_regenerations = max_regenerations
         self.emotion_classifier = emotion_classifier
         self.on_emotion = on_emotion
+        self.persona = persona
 
     async def run(
         self,
@@ -154,6 +165,8 @@ class TurnOrchestrator:
         memory: list[str] | None = None,
         synthesize: bool = True,
         child_id: str = "",
+        previous_summaries: object = None,
+        personalization_document: object = None,
     ) -> TurnResult:
         """오디오 한 덩어리를 받아 응답 오디오까지 생성 후 반환.
 
@@ -165,6 +178,10 @@ class TurnOrchestrator:
             synthesize: False 면 TTS 를 건너뜁니다. 텍스트만 필요한 벤치마크에서 사용.
             child_id: 익명화된 아이 식별자. 감정 신호에 실린다. 페르소나용 profile 과
                 섞지 않으려고 따로 받는다.
+            previous_summaries: 백엔드가 보낸 지난 대화 요약 목록. 형식이 틀려도
+                예외를 내지 않고 개인화에서만 빠진다.
+            personalization_document: 백엔드가 보낸 개인화 문서(문자열). 형식이
+                틀려도 예외를 내지 않고 개인화에서만 빠진다.
 
         Returns:
             이번 턴의 결과를 담은 TurnResult.
@@ -184,7 +201,7 @@ class TurnOrchestrator:
         if not child_text:
             return TurnResult(
                 child_text="",
-                reply_text="잘 못 들었어! 다시 한 번 말해줄래?",
+                reply_text=RETRY_REPLY,
                 turn_id=turn_id,
                 timings_ms=timings,
             )
@@ -203,7 +220,7 @@ class TurnOrchestrator:
         escalate = False
         risk = RiskSignal()
         forced_reply = None  # 값이 있으면 LLM 응답을 무시하고 해당 문장 반환
-        results = await _run_checkers(
+        results = await run_checkers(
             self.input_checkers, child_text, stage="input"
         )
         for r in results:
@@ -229,16 +246,39 @@ class TurnOrchestrator:
                 forced_reply = r.replacement or SAFE_FALLBACK
         timings["safety_in"] = (time.perf_counter() - t) * 1000
 
+        # 2-b. 정해진 질문이면 저장된 답변을 쓴다.
+        # 위험 신호가 하나라도 있으면 찾지 않는다. 저장된 답변도 출력 검사를 거치고,
+        # 통과하지 못하면 버리고 아래에서 LLM 이 답한다.
+        cache_id = ""
+        if all(r.verdict is Verdict.ALLOW and r.level is RiskLevel.L0 for r in results):
+            t = time.perf_counter()
+            if answer := find_answer(child_text):
+                verdict, _ = await self._screen_output(answer.reply, events)
+                if verdict is Verdict.ALLOW:
+                    forced_reply = answer.reply
+                    cache_id = answer.id
+                timings["cache"] = (time.perf_counter() - t) * 1000
+
         # 3. LLM 생성 (+ 출력 필터 실패 시 1회 재생성)
-        # 입력 검사에서 강제 응답이 정해졌으면(BLOCK, 또는 replacement 를 준 ESCALATE) 생성 스킵
+        # 응답이 이미 정해졌으면(BLOCK, replacement 를 준 ESCALATE, 저장된 답변) 생성 스킵
         # 어차피 버릴 응답에 토큰과 지연을 쓸 이유가 없음
         # ESCALATE 이면서 replacement 가 없는 경우는 forced_reply 가 None 이므로 정상 생성
         reply, tokens, model = "", {}, ""
         if forced_reply is None:
+            # 개인화 문서는 매 턴 요청에서 받아 쓰고 저장하지 않는다.
+            prompt_block = build_prompt_block(
+                {
+                    "child": {
+                        "nickname": profile.get("name"),
+                        "age": profile.get("age"),
+                        "interests": profile.get("interests", []),
+                    },
+                    "previousSummaries": previous_summaries,
+                    "personalizationDocument": personalization_document,
+                }
+            )
             dynamic = build_dynamic_context(
-                child_name=profile["name"],
-                age=profile.get("age"),
-                interests=profile.get("interests", []),
+                prompt_block=prompt_block,
                 recent_turns=history,
                 retrieved_memory=memory,
             )
@@ -248,10 +288,10 @@ class TurnOrchestrator:
             t = time.perf_counter()
             for attempt in range(self.max_regenerations + 1):
                 llm_out = await self.llm.generate(
-                    static_system=PERSONA,
+                    static_system=self.persona,
                     dynamic_context=dynamic,
                     user_utterance=child_text,
-                    max_output_tokens=200,
+                    max_output_tokens=MAX_OUTPUT_TOKENS,
                     thinking=False,  # 음성 턴 지연 예산 때문에 사고 비활성
                 )
                 tokens = {
@@ -314,6 +354,7 @@ class TurnOrchestrator:
             safety_events=events,
             timings_ms=timings,
             tokens=tokens,
+            cache_id=cache_id,
         )
 
     async def _classify_emotion(
@@ -352,15 +393,12 @@ class TurnOrchestrator:
         Returns:
             (판정, 대체 문장) 튜플. 판정이 ALLOW 가 아니면 호출부가 재생성 여부를 결정.
         """
-        results = await _run_checkers(
+        results = await run_checkers(
             self.output_checkers, text, stage="output"
         )
-        top: SafetyResult | None = None
         for r in results:
             events.append(_event("output", r, text, attempt=attempt))
-            # 엄격히 클 때만 바꿔서 같은 순위에서는 앞의 것이 남는다.
-            if _output_rank(r) > (_output_rank(top) if top else 0):
-                top = r
+        top = top_output_result(results)
         if top is None:
             return Verdict.ALLOW, None
         return top.verdict, top.replacement
@@ -401,7 +439,26 @@ def _output_rank(r: SafetyResult) -> int:
     return 0
 
 
-async def _run_checkers(
+def top_output_result(results: list[SafetyResult]) -> SafetyResult | None:
+    """출력 판정들 중 가장 우선하는 것을 고른다. 모두 ALLOW 면 None.
+
+    엄격히 클 때만 바꿔서 같은 순위에서는 체커 목록상 앞의 것이 남는다.
+    평가 실행기(llm_eval/screen.py)도 이 함수를 써서 운영 판정과 갈라지지 않게 한다.
+
+    Args:
+        results: run_checkers 가 돌려준 출력 판정 목록.
+
+    Returns:
+        가장 높은 순위의 SafetyResult. 순위가 0(ALLOW)뿐이면 None.
+    """
+    top: SafetyResult | None = None
+    for r in results:
+        if _output_rank(r) > (_output_rank(top) if top else 0):
+            top = r
+    return top
+
+
+async def run_checkers(
     checkers: list[SafetyChecker], text: str, *, stage: str
 ) -> list[SafetyResult]:
     """체커들을 병렬로 돌리고, 예외는 checker_error_result 로 바꿔 돌려준다.

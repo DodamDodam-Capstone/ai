@@ -26,6 +26,10 @@ PRICING: dict[str, tuple[float, float]] = {
     "gemini-2.5-flash-lite": (0.10, 0.40),
     "gemini-3.1-flash-lite": (0.125, 0.750),
     "gemini-3.5-flash-lite": (0.30, 2.50),
+    # SCRUM-214 비교 후보. 2026-12-25 확인 (Anthropic 모델 표, OpenAI 가격 페이지).
+    # gpt-5.4-mini 가 표에서 출력 단가가 가장 비싸므로 _FALLBACK_PRICE 도 이 값이 된다.
+    "claude-haiku-5-5": (0.10, 0.50),
+    "gpt-5.4-mini": (0.75, 4.50),
 }
 
 # 모르는 모델을 0원으로 치면 비용이 0으로 보여서 아무도 눈치채지 못한다.
@@ -36,6 +40,11 @@ _FALLBACK_PRICE = max(PRICING.values(), key=lambda p: p[1])
 # 2026-09-10 팀 결정이되 "우선"이라는 전제가 붙어 있어 하드코딩하지 않는다.
 # 법무/PO 검토 결과에 따라 뒤집히면 이 값만 False 로 바꾼다.
 KEEP_EMOTION_LABEL_WHEN_REDACTED = True
+
+
+def is_priced(model: str) -> bool:
+    """PRICING 에 단가가 있는 모델인지. 없으면 estimate_cost 가 최고가로 계산한다."""
+    return model in PRICING
 
 
 def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
@@ -142,6 +151,8 @@ class TurnLogger:
             "total_ms": round(result.total_ms, 1),
             "model": result.model,
             "tokens": tok,
+            # 저장된 답변을 쓴 턴의 식별자. LLM 이 답했으면 빈 문자열.
+            "cache_id": getattr(result, "cache_id", ""),
             "est_cost_usd": round(cost, 8),
         }
         _append(self.path, record)

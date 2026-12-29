@@ -25,7 +25,8 @@ import time
 from google import genai
 from google.genai import types
 
-from core.interfaces import LLMEngine, LLMResult
+from core.interfaces import MAX_OUTPUT_TOKENS, LLMEngine, LLMResult
+from llm.common import user_prompt
 
 # 2026-08 기준 사용 가능한 저비용 모델
 #   gemini-3.1-flash-lite  $0.125/$0.750  (종료 예정 2027-05-07)
@@ -54,13 +55,23 @@ class GeminiEngine(LLMEngine):
         self.model = model or DEFAULT_MODEL
         self._client = genai.Client(api_key=api_key or os.environ["GEMINI_API_KEY"])
 
+    async def count_input_tokens(
+        self, *, static_system: str, dynamic_context: str, user_utterance: str
+    ) -> int:
+        # Gemini Developer API의 count_tokens는 system_instruction을 받지 않는다.
+        # 두 텍스트를 별도 파트로 전달해 시스템 지침도 계산에 포함한다.
+        result = await self._client.aio.models.count_tokens(
+            model=self.model, contents=[static_system, user_prompt(dynamic_context, user_utterance)]
+        )
+        return result.total_tokens
+
     async def generate(
         self,
         *,
         static_system: str,
         dynamic_context: str,
         user_utterance: str,
-        max_output_tokens: int = 200,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
         thinking: bool = False,
     ) -> LLMResult:
         kwargs = dict(
@@ -81,7 +92,7 @@ class GeminiEngine(LLMEngine):
             pass
 
         config = types.GenerateContentConfig(**kwargs)
-        prompt = f"{dynamic_context}\n\n아이의 말: {user_utterance}"
+        prompt = user_prompt(dynamic_context, user_utterance)
 
         t0 = time.perf_counter()
         resp = await self._client.aio.models.generate_content(

@@ -1,4 +1,6 @@
 google-genai>=1.0.0
+openai>=3.76            # LLM 비교 평가 (SCRUM-212), llm/openai.py
+anthropic>=2.25         # LLM 비교 평가 (SCRUM-212), llm/anthropic.py
 httpx>=0.27
 python-dotenv>=1.0
 pydantic>=2.7          # 주제 분석(topic/) 출력 스키마 검증

@@ -1,0 +1,11 @@
+services:
+  ai:
+    build:
+      target: live
+    image: dodam-ai:live
+    environment:
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY for live mode}"
+    volumes:
+      - hf-cache:/home/ai/.cache/huggingface
+volumes:
+  hf-cache:
