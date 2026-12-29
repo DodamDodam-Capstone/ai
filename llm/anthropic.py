@@ -17,7 +17,10 @@ Anthropic 구현체 (Messages API, 스트리밍).
    effort 를 주면 output_config={"effort": ...} 로 보낸다. 없으면 보내지 않아 모델 기본값을 쓴다.
    claude-haiku-5-5 는 사고 끄기를 effort high 이하에서만 받는다.
 3) temperature 등 샘플링 인자는 보내지 않는다. 공급사 기본값으로 비교한다.
-4) 벤더 예외는 밖으로 던지지 않고 LLMResult.error 로 돌려준다.
+4) prompt_cache=True 면 페르소나(system)에 cache_control 을 붙여 매 턴 재사용하게 한다 (SCRUM-153).
+   아이 정보와 대화는 messages 에 있어 캐시되지 않는다. 답은 매번 새로 생성된다.
+   페르소나가 모델의 최소 길이(claude-haiku-5-5 는 512 토큰)보다 짧으면 조용히 적용되지 않는다.
+5) 벤더 예외는 밖으로 던지지 않고 LLMResult.error 로 돌려준다.
 """
 
 from __future__ import annotations
@@ -51,6 +54,7 @@ class AnthropicEngine(LLMEngine):
         thinking: str = "disabled",
         effort: str | None = None,
         thinking_allowance: int = DEFAULT_THINKING_ALLOWANCE,
+        prompt_cache: bool = False,
     ):
         """Anthropic 어댑터를 만든다.
 
@@ -63,6 +67,7 @@ class AnthropicEngine(LLMEngine):
             thinking: "disabled"(기본) 또는 "adaptive".
             effort: 생성 강도. None 이면 보내지 않는다.
             thinking_allowance: 사고를 켰을 때 답 상한에 더할 토큰 수.
+            prompt_cache: 페르소나를 프롬프트 캐싱할지.
 
         Raises:
             ValueError: 모르는 thinking·effort 값, 음수 여유분.
@@ -76,6 +81,7 @@ class AnthropicEngine(LLMEngine):
         self.thinking = thinking
         self.effort = effort
         self.thinking_allowance = thinking_allowance
+        self.prompt_cache = prompt_cache
         self.model = model
         self.timeout_s = timeout_s
         self.max_retries = max_retries
@@ -103,12 +109,23 @@ class AnthropicEngine(LLMEngine):
         }
         if self.thinking == "adaptive":
             out["thinking_allowance"] = self.thinking_allowance
+        if self.prompt_cache:
+            out["prompt_cache"] = True
         return out
 
     def _prompt(self, static_system: str, dynamic_context: str, user_utterance: str) -> dict:
+        system: str | list[dict] = static_system
+        if self.prompt_cache:
+            system = [
+                {
+                    "type": "text",
+                    "text": static_system,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ]
         request = {
             "model": self.model,
-            "system": static_system,
+            "system": system,
             "thinking": {"type": self.thinking},
             "messages": [
                 {"role": "user", "content": user_prompt(dynamic_context, user_utterance)}
@@ -171,6 +188,13 @@ class AnthropicEngine(LLMEngine):
         ).strip()
         usage = message.usage
         raw["cached_tokens"] = getattr(usage, "cache_read_input_tokens", 0) or 0
+        input_tokens = getattr(usage, "input_tokens", 0) or 0
+        if self.prompt_cache:
+            # Anthropic 의 input_tokens 는 캐시에서 읽거나 쓴 토큰을 뺀 값이다. 다른 공급사처럼
+            # 전체 입력으로 맞춘다. 비용은 할인 없이 계산되므로 실제보다 크게 잡힌다.
+            written = getattr(usage, "cache_creation_input_tokens", 0) or 0
+            raw["cache_write_tokens"] = written
+            input_tokens += raw["cached_tokens"] + written
         details = getattr(usage, "output_tokens_details", None)
         raw["reasoning_tokens"] = getattr(details, "thinking_tokens", 0) or 0
         raw["finish_reason"] = message.stop_reason
@@ -178,7 +202,7 @@ class AnthropicEngine(LLMEngine):
 
         return LLMResult(
             text=text,
-            input_tokens=getattr(usage, "input_tokens", 0) or 0,
+            input_tokens=input_tokens,
             output_tokens=getattr(usage, "output_tokens", 0) or 0,
             model=self.model,
             blocked_by_vendor=message.stop_reason == "refusal",

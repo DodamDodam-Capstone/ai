@@ -49,6 +49,7 @@ from context.persona import PERSONA
 from core.orchestrator import TurnOrchestrator, checker_error_result
 from emotion.signals import to_signal
 from api.audio_store import InMemoryAudioStore
+from api.voice_cache import VoiceCache
 
 _log = logging.getLogger(__name__)
 
@@ -316,12 +317,15 @@ class TurnService:
         tts_voice: str = "default",
         now=lambda: datetime.now(timezone.utc),
         persona: str = PERSONA,
+        voice_cache: VoiceCache | None = None,
     ):
         """
         Args:
             tts: None 이면 TTS 미구성. 텍스트까지만 만들고 FAILED(TTS_UNAVAILABLE) 로 응답한다.
+                미리 만든 음성이 있는 문장은 TTS 없이도 음성이 나간다.
             now: 현재 시각. 테스트에서 기한을 다루려고 주입한다.
             persona: 시스템 프롬프트. 서버가 LLM_PERSONA 로 고른 것. 기본은 운영 기본 페르소나.
+            voice_cache: 미리 만든 음성. None 이면 모든 문장을 TTS 로 만든다.
         """
         self.stt = stt
         self.llm = llm
@@ -334,6 +338,7 @@ class TurnService:
         self.tts_voice = tts_voice
         self._now = now
         self.persona = persona
+        self.voice_cache = voice_cache or VoiceCache()
 
     async def handle(self, audio: bytes, metadata: dict) -> dict:
         """
@@ -401,6 +406,9 @@ class TurnService:
         if not result.child_text:
             raise StageError("STT", "NO_SPEECH", "empty transcription")
 
+        # 캐시가 얼마나 쓰이는지 보려고 남긴다. 발화와 식별자는 싣지 않는다.
+        _log.info("answer_cache=%s", result.cache_id or "-")
+
         level = _input_level(progress.input_results)
         stt_block = _stt_block(result.child_text, progress.input_results)
         reply_block = _reply_block(result.reply_text, progress.input_results)
@@ -426,21 +434,26 @@ class TurnService:
         }
 
     async def _synthesize(self, text: str, req: TurnRequest) -> dict:
-        if self.tts is None:
+        clip = self.voice_cache.find(text)
+        if clip is None and self.tts is None:
             raise StageError("TTS", "TTS_UNAVAILABLE", "TTS is not configured")
+        content_type = clip.content_type if clip else self.tts_content_type
         try:
             timeout = self._remaining(req)
-            audio = await asyncio.wait_for(
-                self.tts.synthesize(text, voice=self.tts_voice), timeout=timeout
-            )
+            if clip:
+                audio = clip.audio
+            else:
+                audio = await asyncio.wait_for(
+                    self.tts.synthesize(text, voice=self.tts_voice), timeout=timeout
+                )
         except asyncio.TimeoutError as e:
             raise _deadline_error("TTS") from e
         except Exception as e:
             raise StageError("TTS", "TTS_GENERATION_FAILED", repr(e)) from e
-        ref, expires_at = self.audio_store.put(audio, self.tts_content_type)
+        ref, expires_at = self.audio_store.put(audio, content_type)
         return {
             "audioReference": ref,
-            "contentType": self.tts_content_type,
+            "contentType": content_type,
             "allowed": True,
             "expiresAt": expires_at.astimezone(KST).isoformat(timespec="seconds"),
         }

@@ -196,3 +196,48 @@ def test_settings_record_thinking_and_effort():
 def test_invalid_settings_raise(kw):
     with pytest.raises(ValueError):
         AnthropicEngine("c1", client=object(), **kw)
+
+
+# ------------------------------------------------------- SCRUM-153 프롬프트 캐싱
+
+
+def test_prompt_cache_marks_only_persona():
+    client = anthropic_client([], anthropic_message())
+    run(AnthropicEngine("c1", client=client, prompt_cache=True))
+    kw = client.messages.calls[0]
+    assert kw["system"] == [
+        {"type": "text", "text": "[persona]", "cache_control": {"type": "ephemeral"}}
+    ]
+    # 아이 정보와 발화에는 표시를 붙이지 않는다.
+    assert kw["messages"] == [{"role": "user", "content": user_prompt("[ctx]", "안녕")}]
+
+
+def test_prompt_cache_reports_total_input_tokens():
+    message = anthropic_message(input_tokens=50, cache_read=1000)
+    message.usage.cache_creation_input_tokens = 30
+    r = run(
+        AnthropicEngine("c1", client=anthropic_client([], message), prompt_cache=True)
+    )
+    assert r.input_tokens == 1080
+    assert r.raw["cached_tokens"] == 1000
+    assert r.raw["cache_write_tokens"] == 30
+
+
+def test_prompt_cache_setting_is_recorded_only_when_on():
+    assert AnthropicEngine("c1", client=object(), prompt_cache=True).settings[
+        "prompt_cache"
+    ]
+    assert "prompt_cache" not in AnthropicEngine("c1", client=object()).settings
+
+
+@pytest.mark.parametrize(
+    "value,expected", [(None, False), ("", False), ("0", False), ("1", True)]
+)
+def test_prompt_cache_env(monkeypatch, value, expected):
+    from llm.factory import build_llm
+
+    if value is None:
+        monkeypatch.delenv("ANTHROPIC_PROMPT_CACHE", raising=False)
+    else:
+        monkeypatch.setenv("ANTHROPIC_PROMPT_CACHE", value)
+    assert build_llm("anthropic", "c1", client=object()).prompt_cache is expected
