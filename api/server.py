@@ -6,7 +6,7 @@ AI 내부 API 서버 (AI_Handoff 1. 음성 대화 API, TTS 는 B안 오디오 �
 POST /internal/ai/turns   multipart/form-data
     metadata: application/json Part (requestId, conversationId, turnId, locale, child,
               previousTurns, deadline)
-    audio:    audio/webm(Opus) Part. 바이너리 그대로.
+    audio:    audio/mp4(M4A, AAC-LC) 또는 audio/webm(Opus) Part. 바이너리 그대로.
     -> application/json 응답 (api/turn_service.py 참고).
        입력 문맥 16,000토큰 초과는 HTTP 413. 그 외 처리 결과는 HTTP 200과 body의 status로 구분한다.
 

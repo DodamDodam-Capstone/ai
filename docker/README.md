@@ -19,7 +19,7 @@ docker compose exec -T ai python docker/smoke.py
 
 ## 발화 API
 
-`POST /internal/ai/turns`로 `multipart/form-data`를 전송한다. `metadata`는 application/json, `audio`는 audio/webm으로 보낸다. 실제 음성은 WebM/Opus를 사용한다. 예제는 `docker/smoke.py`에 있다. 같은 세션에서 conversationId를 유지하고 요청마다 requestId, turnId, 시간대 포함 deadline을 새로 만든다. previousTurns에는 전달이 허용된 기존 턴의 sequence, childText, replyText를 넣는다. AI는 양쪽 텍스트가 모두 빈 턴을 제외하고 sequence 기준 최근 3턴만 LLM에 전달한다. 현재 발화는 별도이며 전체 입력 한도는 16,000토큰이다.
+`POST /internal/ai/turns`로 `multipart/form-data`를 전송한다. `metadata`는 application/json, `audio`는 M4A(AAC-LC)면 audio/mp4, WebM(Opus)이면 audio/webm으로 보낸다. 예제는 `docker/smoke.py`에 있다. 같은 세션에서 conversationId를 유지하고 요청마다 requestId, turnId, 시간대 포함 deadline을 새로 만든다. previousTurns에는 전달이 허용된 기존 턴의 sequence, childText, replyText를 넣는다. AI는 양쪽 텍스트가 모두 빈 턴을 제외하고 sequence 기준 최근 3턴만 LLM에 전달한다. 현재 발화는 별도이며 전체 입력 한도는 16,000토큰이다.
 
 현재 TTS 엔진이 없다. 일반 발화는 HTTP 200과 함께 `status=FAILED`, `error.code=TTS_UNAVAILABLE`, `tts=null`이 반환될 수 있다. 이때 stt와 reply가 있어도 음성 합성이 성공한 것으로 처리하지 않는다. 필드별 저장·표시·재사용 정책을 확인한다. 모의 응답은 정해진 예시이고 실제 운영용 성공 WAV 응답이나 세션 요약을 제공하지 않는다.
 

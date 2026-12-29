@@ -1,13 +1,13 @@
 # AI_Handoff: BE–AI 연동 API
 
-> 백엔드에서 받은 협의용 API 제안서(AI_Handoff.pdf)를 그대로 옮긴 문서다.
+> 백엔드의 API 제안서(AI_Handoff.pdf)에 2026년 12월 29일 합의한 P0 음성 입력 규격을 반영했다.
 > AI 쪽 구현 현황과 임시로 정한 값은 맨 아래 [AI 구현 현황](#ai-구현-현황)에 따로 적는다.
 
 # 1. 음성 대화 API
 
 > **상태: BE–AI 협의용 API 제안서**
 >
-> 본 문서의 엔드포인트, 필드명, 오류 코드, 오디오 전달 방식 및 제한 수치는 AI팀과 협의 후 확정한다. 기존 P0 백엔드 정책을 기준으로 작성하되, `expressionCode`는 추가 협의된 기능이다.
+> 입력 음성의 형식, 크기, 길이와 원본 전달 방식은 1.1절을 따른다. 그 외 협의가 필요한 항목은 1.5.5절에 정리했다. 기존 P0 백엔드 정책을 기준으로 작성하되, `expressionCode`는 추가 협의된 기능이다.
 
 ## 1.1 BE → AI 요청
 
@@ -28,7 +28,7 @@
 
 | Part 이름 | Content-Type | 내용 | 필수 여부 |
 | --- | --- | --- | --- |
-| `audio` | `audio/webm` (Opus) | 아이의 음성 파일 바이너리 | 필수 |
+| `audio` | `audio/mp4`<br>`audio/webm` | M4A(AAC-LC) 원본<br>WebM(Opus) 원본 | 필수 |
 | `metadata` | `application/json` | 대화 및 처리에 필요한 메타데이터 | 필수 |
 
 **metadata JSON 예시**
@@ -81,8 +81,10 @@
 
 ### 요청 처리 규칙
 
-- BE는 WebM(Opus) 음성 원본을 AI에 전달한다.
-- `metadata`는 실제 JSON Part로 전송하며, 음성 파일은 Base64가 아닌 바이너리로 전송한다.
+- FE는 모바일에서 녹음한 M4A(AAC-LC)를 `audio/mp4`로 전송한다. WebM(Opus)은 `audio/webm`으로 전송한다.
+- BE는 실제 파일의 컨테이너와 코덱이 선언한 `Content-Type`과 일치하는지 확인하고, 파일당 10 MiB(10,485,760바이트) 이하, 30초 이하인지 검증한다.
+- BE는 재인코딩 없이 원본 바이트와 `Content-Type`을 그대로 AI에 전달한다. AI는 원본을 직접 디코딩한다.
+- `metadata`는 JSON 파트로, `audio`는 바이너리 파트로 전송한다.
 - `requestId`, `conversationId`, `turnId`는 BE에서 생성하며 AI는 응답에 동일한 값을 반환한다.
 - `previousTurns`에는 안전성 정책상 AI 문맥 재사용이 허용된 텍스트만 포함한다.
 - `previousTurns`는 아이 발화와 AI 답변을 한 쌍으로 보낸다(도담도담 P0 BE–AI API 계약서). 첫 턴이면 `[]`이고, 현재 턴은 포함하지 않는다.
@@ -98,7 +100,6 @@
 - P0에서 AI는 `personalizationDocument`를 형식대로 받아 두고 P1부터 답변에 쓴다. 1,000자를 넘으면 거절하지 않고 잘라서 쓴다.
 - `previousSummaries`, `personalizationDocument`, `child.interests`의 형식이 틀려도 AI는 그 정보만 빼고 답변을 계속 생성한다. `child`와 `child.nickname`은 필수이며 없으면 `INVALID_REQUEST`다.
 - `child.nickname`에는 캐릭터 이름인 "도담"을 쓰지 않는다(BE에서 제외).
-- 음성 크기·길이·MIME Type·코덱 지원 범위는 AI팀과 확정한다.
 
 ## 1.2 AI → BE 성공 응답
 
@@ -518,10 +519,8 @@ AI에는 이 기한을 `deadline` 필드로 전달한다.
 
 | 항목 | 협의 사항 |
 | --- | --- |
-| 입력 오디오 | WebM(Opus) 지원 MIME Type 및 코덱 |
-| 입력 제한 | 최대 파일 크기·길이·채널·샘플레이트 |
+| 입력 오디오 | 채널 수와 샘플레이트에 추가 제한을 둘지 여부 |
 | 출력 오디오 | WAV 등 TTS 출력 형식·크기 |
-| 음성 검증 | MIME Type, 파일 크기, 유효한 바이너리 여부 |
 | 서버 간 인증 | 인증 방식, 인증정보 관리 및 통신 보안 |
 | AI 오디오 TTL | B안의 임시 참조 만료 시간 |
 | BE 오디오 TTL | FE 재생용 임시 음성의 보관 시간 |
@@ -538,7 +537,7 @@ AI에는 이 기한을 `deadline` 필드로 전달한다.
 - [ ] `expressionCode` enum 및 실패 정책 확정
 - [ ] AI 단계별 오류 코드 확정
 - [ ] AI 응답의 HTTP 상태 코드 확정
-- [ ] 처리 Timeout 및 파일 제한 수치 확정
+- [ ] 처리 Timeout 및 TTS 출력 파일 제한 수치 확정
 - [ ] B안 선택 시 오디오 다운로드 인증·만료·오류 규칙 확정
 - [ ] 서버 간 보안 및 임시 파일 보관·삭제 정책 확정
 
@@ -881,9 +880,9 @@ BE는 계산한 절대 시각을 요청 JSON의 `deadline`에 포함한다.
 | TTS 전달 방식 | B안 (오디오 참조). `GET /internal/ai/audio/{ref}` → 200 / 404 / 410 |
 | TTS 엔진 | 없음. 지금은 항상 `FAILED / TTS / TTS_UNAVAILABLE` (stt·reply 는 실림) |
 | 2장 대화 요약 API | 미구현 |
-| AI 응답 HTTP 코드 | 성공·실패 모두 200, `status` 로 구분 |
+| AI 응답 HTTP 코드 | 처리 결과는 성공·실패 모두 200, `status` 로 구분. 입력 문맥이 16,000토큰을 넘으면 413 (아래 참고) |
 | 서버 간 인증 | `AI_SERVER_TOKEN` 환경변수가 있으면 `Authorization: Bearer <토큰>` 필수 (불일치 401) |
-| 입력 음성 | WebM(Opus) 외 m4a·wav 도 읽음. 최대 10MB |
+| 입력 음성 | `stt/qwen.py`에서 M4A(AAC-LC)와 WebM(Opus)을 직접 디코딩한다. WAV도 읽을 수 있으나 P0 요청 형식에서는 제외한다. 크기(10 MiB)는 AI도 검사하지만, 30초 제한과 `Content-Type` 일치 여부는 검사하지 않는다(BE에서 검증). |
 | 오디오 참조 TTL | 10분 |
 | deadline 여유 | B안 다운로드 시간을 위해 deadline 1초 전까지 처리 |
 
@@ -912,7 +911,8 @@ BE는 계산한 절대 시각을 요청 JSON의 `deadline`에 포함한다.
 | --- | --- | --- |
 | `REQUEST` | `INVALID_REQUEST` | metadata·audio Part 누락, 필수 필드 누락, 형식 오류 |
 | `REQUEST` | `UNSUPPORTED_LOCALE` | `ko-KR` 외 locale |
-| `REQUEST` | `AUDIO_TOO_LARGE` | 10MB 초과 |
+| `REQUEST` | `AUDIO_TOO_LARGE` | 10 MiB 초과 |
+| `REQUEST` | `CONTEXT_TOO_LARGE` | LLM 입력 문맥이 16,000토큰 초과. HTTP 413 |
 | `REQUEST` | `NOT_READY` | 서버 시작 중 (모델 로딩 전) |
 | `REQUEST` 등 진행 단계 | `DEADLINE_EXCEEDED` | AI 쪽에서 deadline 초과를 감지 |
 | `STT` | `NO_SPEECH` | 인식 결과가 비어 있음 |
@@ -922,6 +922,19 @@ BE는 계산한 절대 시각을 요청 JSON의 `deadline`에 포함한다.
 | `TTS` | `TTS_UNAVAILABLE` | TTS 엔진 미설정 |
 | `TTS` | `TTS_GENERATION_FAILED` | 음성 생성 실패 |
 | 진행 단계 | `INTERNAL_ERROR` | 그 밖의 오류 |
+
+**입력 문맥 초과 응답 (HTTP 413)**
+
+시스템 프롬프트, 프로필, 이전 대화, 현재 발화를 합친 LLM 입력이 16,000토큰을 넘으면 답변을 만들지 않고 아래 body를 반환한다. 다른 실패 응답과 달리 `status`, 식별자, `stt`가 없으므로 BE는 HTTP 상태 코드로 먼저 구분한다.
+
+```json
+{
+  "error": {
+    "stage": "REQUEST",
+    "code": "CONTEXT_TOO_LARGE"
+  }
+}
+```
 
 **알려진 한계**
 
